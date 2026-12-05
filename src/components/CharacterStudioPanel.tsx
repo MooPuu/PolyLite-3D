@@ -1,18 +1,18 @@
 import React, { useState } from 'react';
 import {
-  User,
-  Dices,
-  RotateCcw,
-  Loader2,
-  Hand,
-  Footprints,
-  Sparkles,
-  Smile,
-  Shirt,
-  Accessibility,
-  Sliders,
-  Download,
-} from 'lucide-react';
+  HumanModeIcon as User,
+  DiceIcon as Dices,
+  ResetIcon as RotateCcw,
+  LoaderIcon as Loader2,
+  HandIcon as Hand,
+  FootIcon as Footprints,
+  PresetStarIcon as Sparkles,
+  SmileIcon as Smile,
+  OutfitIcon as Shirt,
+  PoseIcon as Accessibility,
+  SlidersIcon as Sliders,
+  ExportIcon as Download,
+} from './Icons';
 import {
   CHARACTER_ARCHETYPES,
   CHARACTER_PRESETS,

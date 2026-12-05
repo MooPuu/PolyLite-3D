@@ -1,35 +1,35 @@
 import React, { useRef, useState } from 'react';
 import {
-  Box,
-  Circle,
-  Cylinder,
-  Cone,
-  Donut,
-  Square,
-  Triangle,
-  Hexagon,
-  Grid,
-  Pill,
-  CircleDot,
-  Cog,
-  Move,
-  RotateCw,
-  Maximize2,
-  Magnet,
-  Undo2,
-  Redo2,
-  Download,
-  Upload,
-  Save,
-  FolderOpen,
-  FilePlus2,
-  HelpCircle,
-  Globe,
-  Crosshair,
-  ChevronDown,
-  Sun,
-  Moon,
-} from 'lucide-react';
+  CubeIcon as Box,
+  SphereIcon as Circle,
+  CylinderIcon as Cylinder,
+  ConeIcon as Cone,
+  TorusIcon as Donut,
+  PlaneIcon as Square,
+  PyramidIcon as Triangle,
+  IcosphereIcon as Hexagon,
+  GridMeshIcon as Grid,
+  CapsuleIcon as Pill,
+  TubeIcon as CircleDot,
+  GearIcon as Cog,
+  MoveIcon as Move,
+  RotateIcon as RotateCw,
+  ScaleIcon as Maximize2,
+  SnapIcon as Magnet,
+  UndoIcon as Undo2,
+  RedoIcon as Redo2,
+  ExportIcon as Download,
+  ImportIcon as Upload,
+  SaveIcon as Save,
+  FolderOpenIcon as FolderOpen,
+  FileNewIcon as FilePlus2,
+  HelpIcon as HelpCircle,
+  WorldIcon as Globe,
+  OriginIcon as Crosshair,
+  ChevronDownIcon as ChevronDown,
+  SunIcon as Sun,
+  MoonIcon as Moon,
+} from './Icons';
 import {
   EditorMode,
   LightingPreset,
@@ -125,7 +125,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Brand */}
       <div className="topbar-brand">
         <div className="brand-mark">
-          <Box size={16} strokeWidth={2.4} />
+          <Box size={16} />
         </div>
         <span className="brand-title">PolyLite</span>
         <span className="brand-tag">3D</span>

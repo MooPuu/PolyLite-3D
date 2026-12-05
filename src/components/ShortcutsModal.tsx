@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Keyboard } from 'lucide-react';
+import { CloseIcon as X, KeyboardIcon as Keyboard } from './Icons';
 
 interface ShortcutsModalProps {
   open: boolean;

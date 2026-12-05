@@ -1,49 +1,53 @@
 import React, { useState } from 'react';
 import {
-  Box,
-  Layers,
-  CircleDot,
-  Slash,
-  Square,
-  ArrowUpFromLine,
-  Minimize2,
-  Grid,
-  Scissors,
-  Sparkles,
-  Merge,
-  FlipVertical2,
-  Trash2,
-  Copy,
-  CheckSquare,
-  XSquare,
-  Spline,
-  Shuffle,
-  Combine,
-  Crosshair,
-  ArrowDownToLine,
-  EyeOff,
-  Eye,
-  Sun,
-  Check,
-  Maximize,
-  Minimize,
-  Link2,
-  Triangle,
-  Split,
-  PlusCircle,
-  GitCommitHorizontal,
-  Compass,
-  AlignCenter,
-  Wand2,
-  Layers2,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Paintbrush,
-  Circle,
-  Grid2x2,
-  Scan,
-  User,
-} from 'lucide-react';
+  CubeIcon as Box,
+  EditModeIcon as Layers,
+  VertexIcon as CircleDot,
+  EdgeIcon as Slash,
+  FaceIcon as Square,
+  ExtrudeIcon as ArrowUpFromLine,
+  ExtrudeTaperIcon,
+  IntrudeIcon,
+  InsetIcon as Minimize2,
+  SubdivideIcon as Grid,
+  SmoothSubdivIcon,
+  LoopCutIcon as Scissors,
+  RipIcon,
+  SmoothIcon as Sparkles,
+  MergeIcon as Merge,
+  FlipNormalsIcon as FlipVertical2,
+  TrashIcon as Trash2,
+  CopyIcon as Copy,
+  SelectAllIcon as CheckSquare,
+  SelectNoneIcon as XSquare,
+  BevelIcon as Spline,
+  InvertSelIcon as Shuffle,
+  JoinIcon as Combine,
+  OriginIcon as Crosshair,
+  DropFloorIcon as ArrowDownToLine,
+  EyeOffIcon as EyeOff,
+  EyeIcon as Eye,
+  MaterialIcon as Sun,
+  CheckIcon as Check,
+  GrowSelIcon as Maximize,
+  ShrinkSelIcon as Minimize,
+  LinkedIcon as Link2,
+  TriangulateIcon as Triangle,
+  SeparateIcon as Split,
+  PokeIcon as PlusCircle,
+  BridgeIcon as GitCommitHorizontal,
+  NormalsIcon as Compass,
+  OriginIcon as AlignCenter,
+  RandomizeIcon as Wand2,
+  ExtrudeIcon as Layers2,
+  PanelLeftCloseIcon as PanelLeftClose,
+  PanelLeftOpenIcon as PanelLeftOpen,
+  SculptModeIcon as Paintbrush,
+  SphereIcon as Circle,
+  CheckerIcon as Grid2x2,
+  BoundaryIcon as Scan,
+  HumanModeIcon as User,
+} from './Icons';
 import {
   Axis,
   EditorMode,
@@ -680,7 +684,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                 onClick={() => onTaperedExtrude(extrudeDist, taperScale)}
                 title="Extrude & Taper/Scale Cap"
               >
-                <ArrowUpFromLine size={13} /> Extrude &amp; Taper
+                <ExtrudeTaperIcon size={13} /> Extrude &amp; Taper
               </button>
               <div className="param-row">
                 <span>Dist</span>
@@ -710,7 +714,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                 onClick={() => onIntrude(intrudeDepth, intrudeLip)}
                 title="Intrude / Carve Selected Faces Inward"
               >
-                <ArrowDownToLine size={13} /> Intrude Inward
+                <IntrudeIcon size={13} /> Intrude Inward
               </button>
               <div className="param-row">
                 <span>Depth</span>
@@ -746,7 +750,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                 onClick={() => onSmoothSubdivide(subdivLevels)}
                 title="Smooth Catmull-Clark Subdivision (Rust Accelerated)"
               >
-                <Sparkles size={13} /> Smooth Subdiv (CC)
+                <SmoothSubdivIcon size={13} /> Smooth Subdiv (CC)
               </button>
               <div className="param-row">
                 <span>Levels</span>
@@ -1065,7 +1069,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                 onClick={onRipFaces}
                 title="Rip / Detach Selected Faces from Neighbors"
               >
-                <Scissors size={13} /> Rip / Split Faces
+                <RipIcon size={13} /> Rip / Split Faces
               </button>
               <div className="tool-card">
                 <button
