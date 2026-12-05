@@ -696,6 +696,44 @@ select option {
   z-index: 30;
 }
 
+.hud-pill-toggle {
+  pointer-events: auto;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--lg-panel-bg);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  border: 1px solid var(--lg-rim-border);
+  box-shadow: var(--lg-specular), var(--lg-shadow-sm);
+  color: var(--lg-text-0);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.16s ease, background 0.15s ease;
+}
+
+.hud-pill-toggle:hover {
+  background: var(--lg-raised-pill-bg);
+}
+
+.hud-pill-toggle.active {
+  background: var(--lg-primary-glass);
+  border-color: var(--lg-rim-border);
+  color: #ffffff;
+  box-shadow: var(--lg-specular-primary);
+}
+
+.marquee-box {
+  position: absolute;
+  border: 1.5px solid #0a84ff;
+  background: rgba(10, 132, 255, 0.16);
+  backdrop-filter: blur(2px);
+  border-radius: 6px;
+  pointer-events: none;
+  z-index: 28;
+}
+
 .mode-badge {
   font-family: 'Inter', sans-serif;
   font-size: 11px;

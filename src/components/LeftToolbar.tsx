@@ -76,6 +76,7 @@ interface LeftToolbarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   hasSelection: boolean;
+  selectedCountObjects: number;
   canJoinAll: boolean;
   hasModifiers: boolean;
   isFlatShading: boolean;
@@ -104,6 +105,9 @@ interface LeftToolbarProps {
   onSetSubObjectMode: (mode: SubObjectMode) => void;
 
   // Object Mode Blender Actions
+  onSelectAllObjects: () => void;
+  onInvertObjectSelection: () => void;
+  onClearObjectSelection: () => void;
   onDuplicateObject: () => void;
   onDeleteObject: () => void;
   onApplyTransform: (mode: 'scale' | 'rotScale' | 'all') => void;
@@ -175,6 +179,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
   collapsed,
   onToggleCollapse,
   hasSelection,
+  selectedCountObjects,
   canJoinAll,
   hasModifiers,
   isFlatShading,
@@ -201,6 +206,9 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
   onQuickExportHuman,
   onSetEditorMode,
   onSetSubObjectMode,
+  onSelectAllObjects,
+  onInvertObjectSelection,
+  onClearObjectSelection,
   onDuplicateObject,
   onDeleteObject,
   onApplyTransform,
@@ -543,6 +551,35 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
         </div>
       ) : editorMode === 'object' ? (
         <div className="panel-section scrollable-tools">
+          {/* Object Selection & Multi-Select */}
+          <div className="section-label">
+            Selection ({selectedCountObjects} sel)
+          </div>
+          <div className="pill-grid-3" style={{ marginBottom: 4 }}>
+            <button
+              className="mini-btn"
+              onClick={onSelectAllObjects}
+              title="Select All Objects (A)"
+            >
+              <CheckSquare size={11} /> All
+            </button>
+            <button
+              className="mini-btn"
+              onClick={onInvertObjectSelection}
+              title="Invert Selection (Ctrl+I)"
+            >
+              <Shuffle size={11} /> Inv
+            </button>
+            <button
+              className="mini-btn"
+              disabled={!hasSelection}
+              onClick={onClearObjectSelection}
+              title="Deselect All (Esc)"
+            >
+              <XSquare size={11} /> None
+            </button>
+          </div>
+
           {/* Quick Actions */}
           <div className="section-label">Object Actions</div>
           <div className="tool-list">
@@ -553,15 +590,19 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
               title="Duplicate Selected (Shift+D)"
             >
               <Copy size={13} /> Duplicate
+              {selectedCountObjects > 1 ? ` (${selectedCountObjects})` : ''}
               <span className="kbd">Shift+D</span>
             </button>
             <button
               className="tool-btn"
               disabled={!canJoinAll}
               onClick={onJoinAllVisible}
-              title="Join All Visible Meshes into Active (Ctrl+J)"
+              title="Join Selected (or All Visible) Meshes (Ctrl+J)"
             >
-              <Combine size={13} /> Join All Visible
+              <Combine size={13} />{' '}
+              {selectedCountObjects > 1
+                ? `Join Selected (${selectedCountObjects})`
+                : 'Join All Visible'}
               <span className="kbd">Ctrl+J</span>
             </button>
             {hasModifiers && (
@@ -760,7 +801,8 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
             onClick={onDeleteObject}
             title="Delete Selected (Del)"
           >
-            <Trash2 size={13} /> Delete Object
+            <Trash2 size={13} /> Delete{' '}
+            {selectedCountObjects > 1 ? `(${selectedCountObjects})` : 'Object'}
             <span className="kbd">Del</span>
           </button>
         </div>

@@ -31,7 +31,8 @@ interface RightPanelProps {
   onToggleCollapse: () => void;
   objects: SceneObject[];
   selectedId: string | null;
-  onSelectObject: (id: string) => void;
+  selectedIds: string[];
+  onSelectObject: (id: string, additive?: boolean) => void;
   onRenameObject: (id: string, name: string) => void;
   onToggleVisibility: (id: string) => void;
   onDuplicateObject: (id: string) => void;
@@ -58,6 +59,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onToggleCollapse,
   objects,
   selectedId,
+  selectedIds,
   onSelectObject,
   onRenameObject,
   onToggleVisibility,
@@ -108,7 +110,11 @@ export const RightPanel: React.FC<RightPanelProps> = ({
         <div className="panel-header">
           <span>Scene Outliner</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <span className="count-badge">{objects.length}</span>
+            <span className="count-badge">
+              {selectedIds.length > 1
+                ? `${selectedIds.length}/${objects.length}`
+                : objects.length}
+            </span>
             <button
               className="tiny-icon-btn"
               onClick={onToggleCollapse}
@@ -123,12 +129,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             <div className="empty-state">Scene is empty. Use + Add Mesh.</div>
           ) : (
             objects.map((obj) => {
-              const isSelected = obj.id === selectedId;
+              const isSelected = selectedIds.includes(obj.id);
               return (
                 <div
                   key={obj.id}
                   className={`outliner-item ${isSelected ? 'selected' : ''}`}
-                  onClick={() => onSelectObject(obj.id)}
+                  onClick={(e) =>
+                    onSelectObject(obj.id, e.shiftKey || e.ctrlKey || e.metaKey)
+                  }
                   onDoubleClick={() => {
                     setEditingNameId(obj.id);
                     setTempName(obj.name);

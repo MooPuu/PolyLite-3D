@@ -23,6 +23,7 @@ import {
   buildEdgeLineGeometry,
   buildSelectedFacesGeometry,
   cloneMesh,
+  computeFaceCenter,
   getEdges,
 } from '../engine/mesh';
 import { evaluateModifierStack } from '../engine/modifiers';
@@ -32,11 +33,14 @@ import { getMaterialTextures } from '../engine/textures';
 interface Viewport3DProps {
   objects: SceneObject[];
   selectedId: string | null;
+  selectedIds: string[];
   editorMode: EditorMode;
   subObjectMode: SubObjectMode;
   subSelection: SubObjectSelection;
   sculptSettings: SculptSettings;
   texturePaint: TexturePaintSettings;
+  boxSelectMode: boolean;
+  onToggleBoxSelect: () => void;
   transformTool: TransformTool;
   transformSpace: TransformSpace;
   snapEnabled: boolean;
@@ -44,12 +48,16 @@ interface Viewport3DProps {
   lightingPreset: LightingPreset;
   themeMode: ThemeMode;
   cameraRequest: { preset: CameraPreset; seq: number } | null;
-  onSelectObject: (id: string | null) => void;
+  onSelectObject: (id: string | null, additive?: boolean) => void;
+  onSelectObjects: (ids: string[]) => void;
   onUpdateObjectTransform: (
     id: string,
     position: Vec3,
     rotation: Vec3,
     scale: Vec3
+  ) => void;
+  onUpdateMultiObjectTransforms: (
+    updates: { id: string; position: Vec3; rotation: Vec3; scale: Vec3 }[]
   ) => void;
   onSelectSubObject: (sel: SubObjectSelection) => void;
   onCommitEditMesh: (id: string, mesh: EditableMesh) => void;
@@ -113,11 +121,14 @@ function distToSegment2D(
 export const Viewport3D: React.FC<Viewport3DProps> = ({
   objects,
   selectedId,
+  selectedIds,
   editorMode,
   subObjectMode,
   subSelection,
   sculptSettings,
   texturePaint,
+  boxSelectMode,
+  onToggleBoxSelect,
   transformTool,
   transformSpace,
   snapEnabled,
@@ -126,45 +137,61 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   themeMode,
   cameraRequest,
   onSelectObject,
+  onSelectObjects,
   onUpdateObjectTransform,
+  onUpdateMultiObjectTransforms,
   onSelectSubObject,
   onCommitEditMesh,
   onCameraPreset,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [marquee, setMarquee] = React.useState<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  } | null>(null);
 
   // Latest props ref for event listeners
   const propsRef = useRef({
     objects,
     selectedId,
+    selectedIds,
     editorMode,
     subObjectMode,
     subSelection,
     sculptSettings,
     texturePaint,
+    boxSelectMode,
     transformTool,
     transformSpace,
     snapEnabled,
     shadingMode,
     onSelectObject,
+    onSelectObjects,
     onUpdateObjectTransform,
+    onUpdateMultiObjectTransforms,
     onSelectSubObject,
     onCommitEditMesh,
   });
   propsRef.current = {
     objects,
     selectedId,
+    selectedIds,
     editorMode,
     subObjectMode,
     subSelection,
     sculptSettings,
     texturePaint,
+    boxSelectMode,
     transformTool,
     transformSpace,
     snapEnabled,
     shadingMode,
     onSelectObject,
+    onSelectObjects,
     onUpdateObjectTransform,
+    onUpdateMultiObjectTransforms,
     onSelectSubObject,
     onCommitEditMesh,
   };
@@ -196,6 +223,43 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     workingMesh: null,
     lastLocalHit: null,
     modified: false,
+  });
+
+  // Multi-object live drag state
+  const multiObjDragRef = useRef<{
+    active: boolean;
+    startPivotPos: THREE.Vector3;
+    startPivotQuat: THREE.Quaternion;
+    startPivotScale: THREE.Vector3;
+    items: {
+      id: string;
+      startPos: THREE.Vector3;
+      startQuat: THREE.Quaternion;
+      startScale: THREE.Vector3;
+    }[];
+  }>({
+    active: false,
+    startPivotPos: new THREE.Vector3(),
+    startPivotQuat: new THREE.Quaternion(),
+    startPivotScale: new THREE.Vector3(1, 1, 1),
+    items: [],
+  });
+
+  // Marquee box-select drag state
+  const marqueeRef = useRef<{
+    active: boolean;
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    additive: boolean;
+  }>({
+    active: false,
+    x1: 0,
+    y1: 0,
+    x2: 0,
+    y2: 0,
+    additive: false,
   });
 
   // Sub-object live drag state
@@ -428,7 +492,55 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       orbit.enabled = !dragging;
       const p = propsRef.current;
 
-      if (p.editorMode === 'object' && p.selectedId) {
+      if (p.editorMode === 'object' && p.selectedIds.length > 1) {
+        if (dragging) {
+          const items: typeof multiObjDragRef.current.items = [];
+          for (const id of p.selectedIds) {
+            const entry = entriesRef.current.get(id);
+            if (!entry) continue;
+            items.push({
+              id,
+              startPos: entry.group.position.clone(),
+              startQuat: entry.group.quaternion.clone(),
+              startScale: entry.group.scale.clone(),
+            });
+          }
+          multiObjDragRef.current = {
+            active: true,
+            startPivotPos: subPivot.position.clone(),
+            startPivotQuat: subPivot.quaternion.clone(),
+            startPivotScale: subPivot.scale.clone(),
+            items,
+          };
+        } else if (multiObjDragRef.current.active) {
+          const updates: { id: string; position: Vec3; rotation: Vec3; scale: Vec3 }[] = [];
+          for (const item of multiObjDragRef.current.items) {
+            const entry = entriesRef.current.get(item.id);
+            if (!entry) continue;
+            const g = entry.group;
+            updates.push({
+              id: item.id,
+              position: [
+                Number(g.position.x.toFixed(4)),
+                Number(g.position.y.toFixed(4)),
+                Number(g.position.z.toFixed(4)),
+              ],
+              rotation: [
+                Number(g.rotation.x.toFixed(4)),
+                Number(g.rotation.y.toFixed(4)),
+                Number(g.rotation.z.toFixed(4)),
+              ],
+              scale: [
+                Number(g.scale.x.toFixed(4)),
+                Number(g.scale.y.toFixed(4)),
+                Number(g.scale.z.toFixed(4)),
+              ],
+            });
+          }
+          multiObjDragRef.current.active = false;
+          if (updates.length > 0) p.onUpdateMultiObjectTransforms(updates);
+        }
+      } else if (p.editorMode === 'object' && p.selectedId) {
         if (!dragging) {
           const entry = entriesRef.current.get(p.selectedId);
           if (entry) {
@@ -490,6 +602,31 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     const onObjectChange = () => {
       const p = propsRef.current;
+
+      // Multi-object live transform around shared pivot
+      if (p.editorMode === 'object' && multiObjDragRef.current.active) {
+        const md = multiObjDragRef.current;
+        const deltaPos = subPivot.position.clone().sub(md.startPivotPos);
+        const deltaQuat = subPivot.quaternion
+          .clone()
+          .multiply(md.startPivotQuat.clone().invert());
+        const deltaScale = new THREE.Vector3(
+          subPivot.scale.x / (md.startPivotScale.x || 1),
+          subPivot.scale.y / (md.startPivotScale.y || 1),
+          subPivot.scale.z / (md.startPivotScale.z || 1)
+        );
+        for (const item of md.items) {
+          const entry = entriesRef.current.get(item.id);
+          if (!entry) continue;
+          const rel = item.startPos.clone().sub(md.startPivotPos);
+          rel.multiply(deltaScale).applyQuaternion(deltaQuat);
+          entry.group.position.copy(md.startPivotPos).add(rel).add(deltaPos);
+          entry.group.quaternion.copy(deltaQuat).multiply(item.startQuat);
+          entry.group.scale.copy(item.startScale).multiply(deltaScale);
+        }
+        return;
+      }
+
       const drag = subDragRef.current;
       if (p.editorMode === 'edit' && drag.active) {
         const obj = p.objects.find((o) => o.id === drag.objectId);
@@ -586,6 +723,26 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       pointerDownPos = { x: e.clientX, y: e.clientY };
 
       const p = propsRef.current;
+      // Start Marquee Box Select if Box Select mode is active (in Object or Edit mode)
+      if (
+        p.boxSelectMode &&
+        (p.editorMode === 'object' || p.editorMode === 'edit') &&
+        !transform.dragging
+      ) {
+        const { px, py } = getPointerNDC(e);
+        orbit.enabled = false;
+        marqueeRef.current = {
+          active: true,
+          x1: px,
+          y1: py,
+          x2: px,
+          y2: py,
+          additive: e.shiftKey || e.ctrlKey || e.metaKey,
+        };
+        setMarquee({ x1: px, y1: py, x2: px, y2: py });
+        return;
+      }
+
       if (isBrushMode(p) && p.selectedId) {
         const res = hitSelectedForBrush(e);
         if (res) {
@@ -635,6 +792,19 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     const onPointerMove = (e: PointerEvent) => {
       const p = propsRef.current;
+      if (marqueeRef.current.active) {
+        const { px, py } = getPointerNDC(e);
+        marqueeRef.current.x2 = px;
+        marqueeRef.current.y2 = py;
+        setMarquee({
+          x1: marqueeRef.current.x1,
+          y1: marqueeRef.current.y1,
+          x2: px,
+          y2: py,
+        });
+        return;
+      }
+
       const ring = brushRingRef.current;
       if (!isBrushMode(p) || !p.selectedId) {
         if (ring) ring.visible = false;
@@ -719,6 +889,97 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const onPointerUp = (e: PointerEvent) => {
       if (e.button !== 0) return;
 
+      // Finish Marquee Box Select
+      if (marqueeRef.current.active) {
+        orbit.enabled = true;
+        const m = marqueeRef.current;
+        marqueeRef.current.active = false;
+        setMarquee(null);
+
+        const minX = Math.min(m.x1, m.x2);
+        const maxX = Math.max(m.x1, m.x2);
+        const minY = Math.min(m.y1, m.y2);
+        const maxY = Math.max(m.y1, m.y2);
+
+        if (maxX - minX > 4 || maxY - minY > 4) {
+          const { rect } = getPointerNDC(e);
+          const p = propsRef.current;
+          const inside = (pt: THREE.Vector3) => {
+            const proj = pt.clone().project(camera);
+            if (proj.z < -1 || proj.z > 1) return false;
+            const sx = ((proj.x + 1) * 0.5) * rect.width;
+            const sy = ((-proj.y + 1) * 0.5) * rect.height;
+            return sx >= minX && sx <= maxX && sy >= minY && sy <= maxY;
+          };
+
+          if (p.editorMode === 'object') {
+            const hitIds: string[] = [];
+            for (const obj of p.objects) {
+              if (!obj.visible) continue;
+              const entry = entriesRef.current.get(obj.id);
+              if (!entry) continue;
+              const box = new THREE.Box3().setFromObject(entry.group);
+              const center = new THREE.Vector3();
+              box.getCenter(center);
+              if (inside(center)) hitIds.push(obj.id);
+            }
+            const finalIds = m.additive
+              ? Array.from(new Set([...p.selectedIds, ...hitIds]))
+              : hitIds;
+            p.onSelectObjects(finalIds);
+          } else if (p.editorMode === 'edit' && p.selectedId) {
+            const obj = p.objects.find((o) => o.id === p.selectedId);
+            const entry = entriesRef.current.get(p.selectedId);
+            if (obj && entry) {
+              entry.group.updateMatrixWorld(true);
+              const wm = entry.group.matrixWorld;
+              if (p.subObjectMode === 'vertex') {
+                const hits: number[] = [];
+                obj.mesh.vertices.forEach((v, i) => {
+                  if (inside(new THREE.Vector3(v[0], v[1], v[2]).applyMatrix4(wm))) {
+                    hits.push(i);
+                  }
+                });
+                const next = m.additive
+                  ? Array.from(new Set([...p.subSelection.vertices, ...hits]))
+                  : hits;
+                p.onSelectSubObject({ ...p.subSelection, vertices: next });
+              } else if (p.subObjectMode === 'edge') {
+                const edges = getEdges(obj.mesh);
+                const hits: number[] = [];
+                edges.forEach(([a, b], i) => {
+                  const va = obj.mesh.vertices[a];
+                  const vb = obj.mesh.vertices[b];
+                  const mid = new THREE.Vector3(
+                    (va[0] + vb[0]) * 0.5,
+                    (va[1] + vb[1]) * 0.5,
+                    (va[2] + vb[2]) * 0.5
+                  ).applyMatrix4(wm);
+                  if (inside(mid)) hits.push(i);
+                });
+                const next = m.additive
+                  ? Array.from(new Set([...p.subSelection.edges, ...hits]))
+                  : hits;
+                p.onSelectSubObject({ ...p.subSelection, edges: next });
+              } else {
+                const hits: number[] = [];
+                obj.mesh.faces.forEach((f, i) => {
+                  const c = computeFaceCenter(obj.mesh, f);
+                  if (inside(new THREE.Vector3(c[0], c[1], c[2]).applyMatrix4(wm))) {
+                    hits.push(i);
+                  }
+                });
+                const next = m.additive
+                  ? Array.from(new Set([...p.subSelection.faces, ...hits]))
+                  : hits;
+                p.onSelectSubObject({ ...p.subSelection, faces: next });
+              }
+            }
+          }
+          return;
+        }
+      }
+
       if (sculptRef.current.active) {
         orbit.enabled = true;
         const finalMesh = sculptRef.current.workingMesh;
@@ -750,11 +1011,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           if (entry.group.visible) meshes.push(entry.mesh);
         }
         const hits = raycaster.intersectObjects(meshes, false);
+        const additive = e.shiftKey || e.ctrlKey || e.metaKey;
         if (hits.length > 0) {
           const hitId = hits[0].object.userData.objectId as string;
-          p.onSelectObject(hitId);
-        } else {
-          p.onSelectObject(null);
+          p.onSelectObject(hitId, additive);
+        } else if (!additive) {
+          p.onSelectObject(null, false);
         }
         return;
       }
@@ -1034,7 +1296,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       entry.group.scale.set(...obj.scale);
 
       const mat = entry.mesh.material as THREE.MeshStandardMaterial;
-      const isSelected = obj.id === selectedId;
+      const isSelected = selectedIds.includes(obj.id);
+      const isActiveSelected = obj.id === selectedId;
       const texSet = getMaterialTextures(obj.material);
 
       if (shadingMode === 'clay') {
@@ -1087,12 +1350,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         entry.wireOverlay.visible = false;
       } else if (shadingMode === 'solid-wire' || shadingMode === 'xray') {
         entry.wireOverlay.visible = true;
-        wireMat.color.set(isSelected ? 0xf97316 : 0x1e293b);
-        wireMat.opacity = isSelected ? 0.75 : 0.4;
+        wireMat.color.set(
+          isActiveSelected ? 0xf97316 : isSelected ? 0x0a84ff : 0x1e293b
+        );
+        wireMat.opacity = isSelected ? 0.78 : 0.4;
       } else if (isSelected && shadingMode !== 'wireframe') {
         entry.wireOverlay.visible = true;
-        wireMat.color.set(0xf97316);
-        wireMat.opacity = 0.32;
+        wireMat.color.set(isActiveSelected ? 0xf97316 : 0x0a84ff);
+        wireMat.opacity = 0.42;
       } else {
         entry.wireOverlay.visible = false;
       }
@@ -1110,7 +1375,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         editOverlayGroupRef.current.remove(editOverlayGroupRef.current.children[0]);
       }
     }
-  }, [objects, selectedId, editorMode, subObjectMode, subSelection, shadingMode]);
+  }, [objects, selectedId, selectedIds, editorMode, subObjectMode, subSelection, shadingMode]);
 
   // Sync TransformControls attachment, mode, space, and snap
   useEffect(() => {
@@ -1123,6 +1388,29 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     transform.setTranslationSnap(snapEnabled ? 0.25 : null);
     transform.setRotationSnap(snapEnabled ? THREE.MathUtils.degToRad(15) : null);
     transform.setScaleSnap(snapEnabled ? 0.1 : null);
+
+    if (editorMode === 'object' && selectedIds.length > 1) {
+      const centroid = new THREE.Vector3();
+      let count = 0;
+      for (const id of selectedIds) {
+        const e = entriesRef.current.get(id);
+        const o = objects.find((x) => x.id === id);
+        if (e && o && o.visible) {
+          centroid.add(e.group.position);
+          count++;
+        }
+      }
+      if (count > 0) {
+        centroid.divideScalar(count);
+        subPivot.position.copy(centroid);
+        subPivot.rotation.set(0, 0, 0);
+        subPivot.scale.set(1, 1, 1);
+        transform.attach(subPivot);
+      } else {
+        transform.detach();
+      }
+      return;
+    }
 
     if (!selectedId) {
       transform.detach();
@@ -1171,6 +1459,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   }, [
     objects,
     selectedId,
+    selectedIds,
     editorMode,
     subObjectMode,
     subSelection,
@@ -1235,11 +1524,26 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     <div className="viewport-wrap">
       <div ref={containerRef} className="viewport-canvas" />
 
+      {/* Liquid Glass Marquee Box Select Rectangle */}
+      {marquee && (
+        <div
+          className="marquee-box"
+          style={{
+            left: Math.min(marquee.x1, marquee.x2),
+            top: Math.min(marquee.y1, marquee.y2),
+            width: Math.abs(marquee.x2 - marquee.x1),
+            height: Math.abs(marquee.y2 - marquee.y1),
+          }}
+        />
+      )}
+
       {/* Top-Left Mode & Camera HUD */}
       <div className="viewport-hud-left">
         <span className={`mode-badge ${editorMode}`}>
           {editorMode === 'object'
-            ? 'OBJECT MODE'
+            ? selectedIds.length > 1
+              ? `OBJECT MODE · ${selectedIds.length} SELECTED`
+              : 'OBJECT MODE'
             : editorMode === 'sculpt'
             ? `SCULPT · ${sculptSettings.brush.toUpperCase()}`
             : editorMode === 'texture'
@@ -1250,6 +1554,15 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             ? 'CHARACTER GENERATOR'
             : `EDIT MODE · ${subObjectMode.toUpperCase()}`}
         </span>
+        {(editorMode === 'object' || editorMode === 'edit') && (
+          <button
+            className={`hud-pill-toggle ${boxSelectMode ? 'active' : ''}`}
+            onClick={onToggleBoxSelect}
+            title="Toggle Marquee Box Select (Drag to multi-select objects or geometry)"
+          >
+            {boxSelectMode ? 'Box Select: ON' : 'Box Select'}
+          </button>
+        )}
         {snapEnabled && <span className="snap-badge">SNAP ON</span>}
       </div>
 
@@ -1277,11 +1590,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
       {/* Bottom-Left Controls Hint */}
       <div className="viewport-hud-bottom">
-        <span>LMB: Select</span>
-        <span>RMB / Alt+Drag: Orbit</span>
-        <span>Shift+Drag: Pan</span>
+        <span>Shift/Ctrl+Click: Multi-Select</span>
+        <span>Box Select: Drag Marquee</span>
+        <span>RMB: Orbit</span>
         <span>Scroll: Zoom</span>
-        <span>Tab: Edit Mode</span>
+        <span>Tab: Edit</span>
       </div>
     </div>
   );

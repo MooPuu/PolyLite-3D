@@ -189,7 +189,27 @@ export default function App() {
   const [historyPast, setHistoryPast] = useState<SceneObject[][]>([]);
   const [historyFuture, setHistoryFuture] = useState<SceneObject[][]>([]);
 
-  const [selectedId, setSelectedId] = useState<string | null>('obj_default_cube');
+  const [selectedIds, setSelectedIds] = useState<string[]>(['obj_default_cube']);
+  const selectedId = selectedIds.length > 0 ? selectedIds[selectedIds.length - 1] : null;
+  const setSelectedId = useCallback((id: string | null) => {
+    setSelectedIds(id ? [id] : []);
+  }, []);
+  const handleSelectObject = useCallback((id: string | null, additive = false) => {
+    if (!id) {
+      setSelectedIds([]);
+      setEditorMode('object');
+      return;
+    }
+    if (additive) {
+      setSelectedIds((prev) =>
+        prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+      );
+    } else {
+      setSelectedIds([id]);
+    }
+    setSubSelection(EMPTY_SUB_SEL);
+  }, []);
+  const [boxSelectMode, setBoxSelectMode] = useState(false);
   const [editorMode, setEditorMode] = useState<EditorMode>('object');
   const [subObjectMode, setSubObjectMode] = useState<SubObjectMode>('face');
   const [subSelection, setSubSelection] = useState<SubObjectSelection>(EMPTY_SUB_SEL);
@@ -336,46 +356,73 @@ export default function App() {
 
   const handleDuplicateObject = useCallback(
     (targetId?: string) => {
-      const idToDup = targetId ?? selectedId;
-      if (!idToDup) return;
-      const newId = makeId();
+      const idsToDup = targetId ? [targetId] : selectedIds;
+      if (idsToDup.length === 0) return;
+      const newIds: string[] = [];
       commitObjects((prev) => {
-        const src = prev.find((o) => o.id === idToDup);
-        if (!src) return prev;
-        const dup: SceneObject = {
-          ...cloneObjects([src])[0],
-          id: newId,
-          name: `${src.name} Copy`,
-          position: [src.position[0] + 0.6, src.position[1], src.position[2] + 0.6],
-        };
-        return [...prev, dup];
+        const added: SceneObject[] = [];
+        for (const id of idsToDup) {
+          const src = prev.find((o) => o.id === id);
+          if (!src) continue;
+          const nid = makeId();
+          newIds.push(nid);
+          added.push({
+            ...cloneObjects([src])[0],
+            id: nid,
+            name: `${src.name} Copy`,
+            position: [src.position[0] + 0.6, src.position[1], src.position[2] + 0.6],
+          });
+        }
+        return [...prev, ...added];
       });
-      setSelectedId(newId);
+      if (newIds.length > 0) setSelectedIds(newIds);
       setEditorMode('object');
-      showToast('Duplicated object');
+      showToast(
+        newIds.length > 1
+          ? `Duplicated ${newIds.length} objects`
+          : 'Duplicated object'
+      );
     },
-    [selectedId, commitObjects, showToast]
+    [selectedIds, commitObjects, showToast]
   );
 
   const handleDeleteObject = useCallback(
     (targetId?: string) => {
-      const idToDel = targetId ?? selectedId;
-      if (!idToDel) return;
-      commitObjects((prev) => prev.filter((o) => o.id !== idToDel));
-      if (selectedId === idToDel) {
-        setSelectedId(null);
+      const idsToDel = targetId ? [targetId] : selectedIds;
+      if (idsToDel.length === 0) return;
+      const delSet = new Set(idsToDel);
+      commitObjects((prev) => prev.filter((o) => !delSet.has(o.id)));
+      setSelectedIds((prev) => prev.filter((id) => !delSet.has(id)));
+      if (idsToDel.includes(selectedId ?? '')) {
         setEditorMode('object');
         setSubSelection(EMPTY_SUB_SEL);
       }
-      showToast('Deleted object');
+      showToast(
+        idsToDel.length > 1
+          ? `Deleted ${idsToDel.length} objects`
+          : 'Deleted object'
+      );
     },
-    [selectedId, commitObjects, showToast]
+    [selectedIds, selectedId, commitObjects, showToast]
   );
 
   const handleUpdateTransform = useCallback(
     (id: string, position: Vec3, rotation: Vec3, scale: Vec3) => {
       commitObjects((prev) =>
         prev.map((o) => (o.id === id ? { ...o, position, rotation, scale } : o))
+      );
+    },
+    [commitObjects]
+  );
+
+  const handleUpdateMultiTransforms = useCallback(
+    (updates: { id: string; position: Vec3; rotation: Vec3; scale: Vec3 }[]) => {
+      const map = new Map(updates.map((u) => [u.id, u]));
+      commitObjects((prev) =>
+        prev.map((o) => {
+          const u = map.get(o.id);
+          return u ? { ...o, position: u.position, rotation: u.rotation, scale: u.scale } : o;
+        })
       );
     },
     [commitObjects]
@@ -428,27 +475,34 @@ export default function App() {
   }, [selectedId, commitObjects, showToast]);
 
   const handleDropToFloor = useCallback(() => {
-    if (!selectedId) return;
+    if (selectedIds.length === 0) return;
+    const set = new Set(selectedIds);
     commitObjects((prev) =>
-      prev.map((o) => (o.id === selectedId ? dropObjectToFloor(o) : o))
+      prev.map((o) => (set.has(o.id) ? dropObjectToFloor(o) : o))
     );
-    showToast('Dropped to Floor (Y = 0)');
-  }, [selectedId, commitObjects, showToast]);
+    showToast('Dropped selected to Floor (Y = 0)');
+  }, [selectedIds, commitObjects, showToast]);
 
   const handleMirrorObject = useCallback(
     (axis: Axis) => {
-      if (!selectedId) return;
+      if (selectedIds.length === 0) return;
+      const set = new Set(selectedIds);
       commitObjects((prev) =>
-        prev.map((o) => (o.id === selectedId ? mirrorObjectAxis(o, axis) : o))
+        prev.map((o) => (set.has(o.id) ? mirrorObjectAxis(o, axis) : o))
       );
-      showToast(`Mirrored object on ${axis.toUpperCase()}`);
+      showToast(`Mirrored selected on ${axis.toUpperCase()}`);
     },
-    [selectedId, commitObjects, showToast]
+    [selectedIds, commitObjects, showToast]
   );
 
   const handleJoinAllVisible = useCallback(() => {
     if (!selectedObj) return;
-    const others = objects.filter((o) => o.visible && o.id !== selectedObj.id);
+    const others =
+      selectedIds.length > 1
+        ? objects.filter(
+            (o) => selectedIds.includes(o.id) && o.id !== selectedObj.id
+          )
+        : objects.filter((o) => o.visible && o.id !== selectedObj.id);
     if (others.length === 0) return;
     const joined = joinObjects(selectedObj, others);
     const otherIds = new Set(others.map((o) => o.id));
@@ -457,16 +511,18 @@ export default function App() {
         .filter((o) => !otherIds.has(o.id))
         .map((o) => (o.id === selectedObj.id ? joined : o))
     );
+    setSelectedIds([selectedObj.id]);
     showToast(`Joined ${others.length + 1} objects into ${selectedObj.name}`);
-  }, [selectedObj, objects, commitObjects, showToast]);
+  }, [selectedObj, selectedIds, objects, commitObjects, showToast]);
 
   const handleHideSelected = useCallback(() => {
-    if (!selectedId) return;
+    if (selectedIds.length === 0) return;
+    const set = new Set(selectedIds);
     setObjects((prev) =>
-      prev.map((o) => (o.id === selectedId ? { ...o, visible: false } : o))
+      prev.map((o) => (set.has(o.id) ? { ...o, visible: false } : o))
     );
-    showToast('Hidden selected object (Alt+H to unhide)');
-  }, [selectedId, showToast]);
+    showToast('Hidden selected object(s) (Alt+H to unhide)');
+  }, [selectedIds, showToast]);
 
   const handleUnhideAll = useCallback(() => {
     setObjects((prev) => prev.map((o) => ({ ...o, visible: true })));
@@ -1609,7 +1665,9 @@ export default function App() {
 
       if (e.key === 'Escape') {
         if (shortcutsOpen) setShortcutsOpen(false);
+        else if (boxSelectMode) setBoxSelectMode(false);
         else if (editorMode === 'edit') setSubSelection(EMPTY_SUB_SEL);
+        else if (editorMode === 'object') setSelectedIds([]);
         return;
       }
 
@@ -1656,6 +1714,23 @@ export default function App() {
           return;
         }
       } else {
+        if (key === 'a' && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          setSelectedIds(objects.filter((o) => o.visible).map((o) => o.id));
+          showToast('Selected all visible objects');
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && key === 'i') {
+          e.preventDefault();
+          setSelectedIds((prev) =>
+            objects.filter((o) => o.visible && !prev.includes(o.id)).map((o) => o.id)
+          );
+          return;
+        }
+        if (key === 'b' && !e.ctrlKey && !e.metaKey) {
+          setBoxSelectMode((v) => !v);
+          return;
+        }
         if (e.shiftKey && key === 'd') { e.preventDefault(); handleDuplicateObject(); return; }
         if ((e.ctrlKey || e.metaKey) && key === 'j') { e.preventDefault(); handleJoinAllVisible(); return; }
         if (e.altKey && key === 'h') { e.preventDefault(); handleUnhideAll(); return; }
@@ -1729,11 +1804,14 @@ export default function App() {
       <Viewport3D
         objects={objects}
         selectedId={selectedId}
+        selectedIds={selectedIds}
         editorMode={editorMode}
         subObjectMode={subObjectMode}
         subSelection={subSelection}
         sculptSettings={sculptSettings}
         texturePaint={texturePaint}
+        boxSelectMode={boxSelectMode}
+        onToggleBoxSelect={() => setBoxSelectMode((v) => !v)}
         transformTool={transformTool}
         transformSpace={transformSpace}
         snapEnabled={snapEnabled}
@@ -1741,11 +1819,13 @@ export default function App() {
         lightingPreset={lightingPreset}
         themeMode={themeMode}
         cameraRequest={cameraRequest}
-        onSelectObject={(id) => {
-          setSelectedId(id);
-          if (!id) setEditorMode('object');
+        onSelectObject={handleSelectObject}
+        onSelectObjects={(ids) => {
+          setSelectedIds(ids);
+          if (ids.length === 0) setEditorMode('object');
         }}
         onUpdateObjectTransform={handleUpdateTransform}
+        onUpdateMultiObjectTransforms={handleUpdateMultiTransforms}
         onSelectSubObject={setSubSelection}
         onCommitEditMesh={handleCommitEditMesh}
         onCameraPreset={requestCamera}
@@ -1810,7 +1890,8 @@ export default function App() {
         collapsed={leftCollapsed}
         onToggleCollapse={() => setLeftCollapsed((v) => !v)}
         hasSelection={Boolean(selectedObj)}
-        canJoinAll={Boolean(selectedObj) && visibleCount > 1}
+        selectedCountObjects={selectedIds.length}
+        canJoinAll={Boolean(selectedObj) && (selectedIds.length > 1 || visibleCount > 1)}
         hasModifiers={Boolean(selectedObj && selectedObj.modifiers.length > 0)}
         isFlatShading={selectedObj ? selectedObj.material.flatShading : true}
         editorMode={editorMode}
@@ -1880,6 +1961,16 @@ export default function App() {
           setSubObjectMode(sm);
           setSubSelection(EMPTY_SUB_SEL);
         }}
+        onSelectAllObjects={() => {
+          setSelectedIds(objects.filter((o) => o.visible).map((o) => o.id));
+          showToast('Selected all visible objects');
+        }}
+        onInvertObjectSelection={() => {
+          setSelectedIds((prev) =>
+            objects.filter((o) => o.visible && !prev.includes(o.id)).map((o) => o.id)
+          );
+        }}
+        onClearObjectSelection={() => setSelectedIds([])}
         onDuplicateObject={() => handleDuplicateObject()}
         onDeleteObject={() => handleDeleteObject()}
         onApplyTransform={handleApplyTransform}
@@ -1956,10 +2047,8 @@ export default function App() {
           onToggleCollapse={() => setRightCollapsed((v) => !v)}
           objects={objects}
           selectedId={selectedId}
-          onSelectObject={(id) => {
-            setSelectedId(id);
-            setSubSelection(EMPTY_SUB_SEL);
-          }}
+          selectedIds={selectedIds}
+          onSelectObject={handleSelectObject}
           onRenameObject={(id, name) =>
             commitObjects((prev) =>
               prev.map((o) => (o.id === id ? { ...o, name } : o))
