@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default capability for PolyLite 3D main window","local":true,"windows":["main"],"permissions":["core:default"]}}

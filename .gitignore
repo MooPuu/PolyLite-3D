@@ -1,0 +1,17 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+release/
+
+# Rust / Tauri Build Artifacts
+src-tauri/target/
+
+# Large Raw Source Starter Kit (lightweight OBJ subset is in public/character-assets/)
+Base Meshes Character Starter Kit + Rig v2.9/
+
+# OS & Editor Files
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
