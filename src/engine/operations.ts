@@ -5,6 +5,7 @@ import {
   SceneObject,
   SculptSettings,
   SubObjectMode,
+  TexturePaintSettings,
   Vec3,
 } from '../types';
 import {
@@ -1546,6 +1547,8 @@ export function toSphereVertices(
 
 /**
  * Apply a single real-time sculpt brush dab in object-local space.
+ * Supports 10 brushes (draw, clay, inflate, blob, crease, smooth, grab, pinch, flatten, twist),
+ * X/Y/Z mirror symmetry, radial Y-symmetry (1/4/6/8), and Smooth/Sharp/Constant falloff.
  */
 export function applySculptDab(
   mesh: EditableMesh,
@@ -1555,26 +1558,65 @@ export function applySculptDab(
   settings: SculptSettings,
   invertOverride = false
 ): boolean {
-  const { brush, radius, strength, invert, symmetryX } = settings;
+  const {
+    brush,
+    radius,
+    strength,
+    invert,
+    symmetryX,
+    symmetryY,
+    symmetryZ,
+    radialSymmetry,
+    falloff: falloffType,
+  } = settings;
   const r = Math.max(0.05, radius);
-  const sign = (invert !== invertOverride) ? -1 : 1;
-  const centers: { c: Vec3; n: Vec3; d: Vec3 }[] = [
+  const sign = invert !== invertOverride ? -1 : 1;
+
+  // Build mirrored & radial symmetry centers
+  const baseCenters: { c: Vec3; n: Vec3; d: Vec3 }[] = [
     { c: localCenter, n: localNormal, d: localDragDelta },
   ];
-  if (symmetryX) {
-    centers.push({
-      c: [-localCenter[0], localCenter[1], localCenter[2]],
-      n: [-localNormal[0], localNormal[1], localNormal[2]],
-      d: [-localDragDelta[0], localDragDelta[1], localDragDelta[2]],
-    });
+  const mirrorAlong = (idx: 0 | 1 | 2) => {
+    const existing = [...baseCenters];
+    for (const item of existing) {
+      const nc: Vec3 = [...item.c];
+      const nn: Vec3 = [...item.n];
+      const nd: Vec3 = [...item.d];
+      nc[idx] = -nc[idx];
+      nn[idx] = -nn[idx];
+      nd[idx] = -nd[idx];
+      baseCenters.push({ c: nc, n: nn, d: nd });
+    }
+  };
+  if (symmetryX) mirrorAlong(0);
+  if (symmetryY) mirrorAlong(1);
+  if (symmetryZ) mirrorAlong(2);
+
+  const centers: { c: Vec3; n: Vec3; d: Vec3 }[] = [];
+  const radCount = Math.max(1, radialSymmetry || 1);
+  for (let k = 0; k < radCount; k++) {
+    const ang = (k / radCount) * Math.PI * 2;
+    const cs = Math.cos(ang);
+    const sn = Math.sin(ang);
+    for (const item of baseCenters) {
+      if (k === 0) {
+        centers.push(item);
+      } else {
+        const rot = (v: Vec3): Vec3 => [
+          v[0] * cs - v[2] * sn,
+          v[1],
+          v[0] * sn + v[2] * cs,
+        ];
+        centers.push({ c: rot(item.c), n: rot(item.n), d: rot(item.d) });
+      }
+    }
   }
 
   let vertNormals: Vec3[] | null = null;
-  if (brush === 'inflate') {
+  if (brush === 'inflate' || brush === 'blob') {
     vertNormals = computeVertexNormals(mesh);
   }
 
-  // Build quick adjacency only if smooth brush
   let neighbors: Map<number, Set<number>> | null = null;
   if (brush === 'smooth') {
     neighbors = new Map();
@@ -1603,9 +1645,13 @@ export function applySculptDab(
       const dist = Math.hypot(dx, dy, dz);
       if (dist >= r) continue;
 
-      // Smooth cubic falloff (1 at center, 0 at radius)
       const u = 1 - dist / r;
-      const falloff = u * u * (3 - 2 * u);
+      const falloff =
+        falloffType === 'sharp'
+          ? u * u * u
+          : falloffType === 'constant'
+          ? Math.min(1, u * 3.5)
+          : u * u * (3 - 2 * u);
       const w = falloff * strength;
       modified = true;
 
@@ -1614,12 +1660,35 @@ export function applySculptDab(
         v[0] += n[0] * step;
         v[1] += n[1] * step;
         v[2] += n[2] * step;
+      } else if (brush === 'clay') {
+        // Flat-topped clay strip build-up toward elevated brush plane
+        const targetOffset = 0.065 * strength * sign;
+        const planeDist = dx * n[0] + dy * n[1] + dz * n[2];
+        const step = falloff * 0.25;
+        const delta = targetOffset - planeDist;
+        v[0] += n[0] * delta * step;
+        v[1] += n[1] * delta * step;
+        v[2] += n[2] * delta * step;
       } else if (brush === 'inflate' && vertNormals) {
         const vn = vertNormals[i];
         const step = w * 0.08 * sign;
         v[0] += vn[0] * step;
         v[1] += vn[1] * step;
         v[2] += vn[2] * step;
+      } else if (brush === 'blob' && vertNormals) {
+        const vn = vertNormals[i];
+        const dome = Math.sqrt(Math.max(0, 1 - (dist / r) ** 2));
+        const step = dome * strength * 0.1 * sign;
+        v[0] += vn[0] * step;
+        v[1] += vn[1] * step;
+        v[2] += vn[2] * step;
+      } else if (brush === 'crease') {
+        // Carve inward along normal + pinch inward toward brush center
+        const carve = w * 0.07 * -sign;
+        const pinch = w * 0.11;
+        v[0] += n[0] * carve + (c[0] - v[0]) * pinch;
+        v[1] += n[1] * carve + (c[1] - v[1]) * pinch;
+        v[2] += n[2] * carve + (c[2] - v[2]) * pinch;
       } else if (brush === 'grab') {
         const step = falloff * Math.min(1, strength * 1.4);
         v[0] += d[0] * step;
@@ -1636,6 +1705,19 @@ export function applySculptDab(
         v[0] -= n[0] * planeDist * step;
         v[1] -= n[1] * planeDist * step;
         v[2] -= n[2] * planeDist * step;
+      } else if (brush === 'twist') {
+        // Rotate vertex around brush normal axis by w * 0.35 rad
+        const ang = w * 0.35 * sign;
+        const cs = Math.cos(ang);
+        const sn = Math.sin(ang);
+        // Rodrigues' rotation formula on (dx, dy, dz) around n
+        const dot = dx * n[0] + dy * n[1] + dz * n[2];
+        const cx = n[1] * dz - n[2] * dy;
+        const cy = n[2] * dx - n[0] * dz;
+        const cz = n[0] * dy - n[1] * dx;
+        v[0] = c[0] + dx * cs + cx * sn + n[0] * dot * (1 - cs);
+        v[1] = c[1] + dy * cs + cy * sn + n[1] * dot * (1 - cs);
+        v[2] = c[2] + dz * cs + cz * sn + n[2] * dot * (1 - cs);
       } else if (brush === 'smooth' && neighbors && origVerts) {
         const nbrs = neighbors.get(i);
         if (!nbrs || nbrs.size === 0) continue;
@@ -1657,6 +1739,63 @@ export function applySculptDab(
   }
 
   return modified;
+}
+
+/* ==================== 3D TEXTURE / VERTEX PAINT BRUSH ==================== */
+
+function parseHexToFloatRgb(hex: string): Vec3 {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const num = parseInt(full, 16) || 0;
+  return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
+}
+
+export function applyVertexPaintDab(
+  mesh: EditableMesh,
+  localCenter: Vec3,
+  settings: TexturePaintSettings,
+  baseFillHex: string
+): boolean {
+  const baseRgb = parseHexToFloatRgb(baseFillHex);
+  if (!mesh.vertexColors || mesh.vertexColors.length !== mesh.vertices.length) {
+    mesh.vertexColors = mesh.vertices.map(() => [...baseRgb] as Vec3);
+  }
+  const paintRgb = parseHexToFloatRgb(settings.color);
+  const r = Math.max(0.05, settings.radius);
+  const centers: Vec3[] = [localCenter];
+  if (settings.symmetryX) {
+    centers.push([-localCenter[0], localCenter[1], localCenter[2]]);
+  }
+
+  let modified = false;
+  for (const c of centers) {
+    for (let i = 0; i < mesh.vertices.length; i++) {
+      const v = mesh.vertices[i];
+      const dist = Math.hypot(v[0] - c[0], v[1] - c[1], v[2] - c[2]);
+      if (dist >= r) continue;
+      const u = 1 - dist / r;
+      const w = Math.min(1, u * u * (3 - 2 * u) * settings.strength);
+      const vc = mesh.vertexColors[i];
+      vc[0] += (paintRgb[0] - vc[0]) * w;
+      vc[1] += (paintRgb[1] - vc[1]) * w;
+      vc[2] += (paintRgb[2] - vc[2]) * w;
+      modified = true;
+    }
+  }
+  return modified;
+}
+
+export function fillVertexColors(mesh: EditableMesh, hex: string): EditableMesh {
+  const next = cloneMesh(mesh);
+  const rgb = parseHexToFloatRgb(hex);
+  next.vertexColors = next.vertices.map(() => [...rgb] as Vec3);
+  return next;
+}
+
+export function clearVertexColors(mesh: EditableMesh): EditableMesh {
+  const next = cloneMesh(mesh);
+  delete next.vertexColors;
+  return next;
 }
 
 /* ==================== ADVANCED EDIT MODE TOOLS ==================== */
@@ -1869,4 +2008,132 @@ export function trisToQuads(input: EditableMesh): EditableMesh {
   });
 
   return { vertices: mesh.vertices, faces: newFaces };
+}
+
+/**
+ * Select Random 50% of elements (Blender Select -> Select Random).
+ */
+export function selectRandomSub(
+  mesh: EditableMesh,
+  subMode: SubObjectMode,
+  ratio = 0.5
+): number[] {
+  const total =
+    subMode === 'vertex'
+      ? mesh.vertices.length
+      : subMode === 'edge'
+      ? getEdges(mesh).length
+      : mesh.faces.length;
+  const out: number[] = [];
+  for (let i = 0; i < total; i++) {
+    if (Math.random() < ratio) out.push(i);
+  }
+  return out;
+}
+
+/**
+ * Push / Pull selected vertices radially from their centroid (Blender Push/Pull).
+ */
+export function pushPullVertices(
+  input: EditableMesh,
+  vertexIndices: number[],
+  amount = 0.25
+): EditableMesh {
+  const mesh = cloneMesh(input);
+  const targets =
+    vertexIndices.length > 0
+      ? vertexIndices
+      : mesh.vertices.map((_, i) => i);
+  if (targets.length === 0) return mesh;
+  let cx = 0, cy = 0, cz = 0;
+  for (const vi of targets) {
+    cx += mesh.vertices[vi][0];
+    cy += mesh.vertices[vi][1];
+    cz += mesh.vertices[vi][2];
+  }
+  cx /= targets.length;
+  cy /= targets.length;
+  cz /= targets.length;
+  for (const vi of targets) {
+    const v = mesh.vertices[vi];
+    const dx = v[0] - cx, dy = v[1] - cy, dz = v[2] - cz;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    mesh.vertices[vi] = [
+      v[0] + (dx / len) * amount,
+      v[1] + (dy / len) * amount,
+      v[2] + (dz / len) * amount,
+    ];
+  }
+  return mesh;
+}
+
+/**
+ * Shear selected vertices along an axis (Blender Shift+Ctrl+Alt+S).
+ */
+export function shearVertices(
+  input: EditableMesh,
+  vertexIndices: number[],
+  axis: Axis,
+  amount = 0.35
+): EditableMesh {
+  const mesh = cloneMesh(input);
+  const targets =
+    vertexIndices.length > 0
+      ? vertexIndices
+      : mesh.vertices.map((_, i) => i);
+  const targetIdx = axis === 'x' ? 0 : axis === 'y' ? 1 : 2;
+  const driverIdx = axis === 'y' ? 0 : 1;
+  for (const vi of targets) {
+    const v = mesh.vertices[vi];
+    v[targetIdx] += v[driverIdx] * amount;
+  }
+  return mesh;
+}
+
+/**
+ * Separate disconnected mesh islands into separate EditableMeshes (Blender P -> By Loose Parts).
+ */
+export function separateLooseParts(input: EditableMesh): EditableMesh[] {
+  if (input.faces.length === 0) return [];
+  const vertToFaces = new Map<number, number[]>();
+  input.faces.forEach((f, fi) => {
+    for (const v of f) {
+      let arr = vertToFaces.get(v);
+      if (!arr) {
+        arr = [];
+        vertToFaces.set(v, arr);
+      }
+      arr.push(fi);
+    }
+  });
+
+  const visited = new Set<number>();
+  const islands: EditableMesh[] = [];
+
+  for (let fi = 0; fi < input.faces.length; fi++) {
+    if (visited.has(fi)) continue;
+    const queue = [fi];
+    visited.add(fi);
+    const islandFaces: number[][] = [];
+    while (queue.length > 0) {
+      const curr = queue.pop()!;
+      const f = input.faces[curr];
+      islandFaces.push([...f]);
+      for (const v of f) {
+        for (const nf of vertToFaces.get(v) ?? []) {
+          if (!visited.has(nf)) {
+            visited.add(nf);
+            queue.push(nf);
+          }
+        }
+      }
+    }
+    islands.push(
+      compactMesh({
+        vertices: input.vertices.map((v) => [...v] as Vec3),
+        faces: islandFaces,
+      })
+    );
+  }
+  return islands;
 }

@@ -9,6 +9,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { EditableMesh, LightingPreset, ProjectData, SceneObject } from '../types';
 import { buildBufferGeometry, fromThreeGeometry } from './mesh';
 import { evaluateModifierStack } from './modifiers';
+import { getMaterialTextures } from './textures';
 
 function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -26,9 +27,15 @@ function buildExportScene(objects: SceneObject[]): THREE.Group {
   for (const obj of objects) {
     if (!obj.visible) continue;
     const evaluated = evaluateModifierStack(obj.mesh, obj.modifiers);
-    const { geometry } = buildBufferGeometry(evaluated, obj.material.flatShading);
+    const built = buildBufferGeometry(evaluated, obj.material.flatShading);
+    const texSet = getMaterialTextures(obj.material);
+    const useTex = Boolean(texSet.map);
     const material = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(obj.material.color),
+      color: new THREE.Color(useTex || built.hasVertexColors ? '#ffffff' : obj.material.color),
+      map: texSet.map,
+      bumpMap: texSet.bumpMap,
+      bumpScale: useTex ? (obj.material.bumpScale ?? 0.04) : 0,
+      vertexColors: built.hasVertexColors,
       metalness: obj.material.metalness,
       roughness: obj.material.roughness,
       transparent: obj.material.opacity < 1,
@@ -36,7 +43,7 @@ function buildExportScene(objects: SceneObject[]): THREE.Group {
       emissive: new THREE.Color(obj.material.emissive),
       emissiveIntensity: obj.material.emissiveIntensity,
     });
-    const mesh = new THREE.Mesh(geometry, material);
+    const mesh = new THREE.Mesh(built.geometry, material);
     mesh.name = obj.name;
     mesh.position.set(...obj.position);
     mesh.rotation.set(...obj.rotation);

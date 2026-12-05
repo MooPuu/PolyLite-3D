@@ -5,6 +5,9 @@ export function cloneMesh(mesh: EditableMesh): EditableMesh {
   return {
     vertices: mesh.vertices.map((v) => [v[0], v[1], v[2]] as Vec3),
     faces: mesh.faces.map((f) => [...f]),
+    vertexColors: mesh.vertexColors
+      ? mesh.vertexColors.map((c) => [c[0], c[1], c[2]] as Vec3)
+      : undefined,
   };
 }
 
@@ -94,6 +97,7 @@ export interface BuiltGeometry {
   geometry: THREE.BufferGeometry;
   triToFace: number[];
   triangleCount: number;
+  hasVertexColors: boolean;
 }
 
 export function buildBufferGeometry(
@@ -103,7 +107,11 @@ export function buildBufferGeometry(
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
+  const colors: number[] = [];
   const triToFace: number[] = [];
+  const hasVColors = Boolean(
+    mesh.vertexColors && mesh.vertexColors.length === mesh.vertices.length
+  );
 
   const vertNormals = flatShading ? null : computeVertexNormals(mesh);
 
@@ -112,8 +120,16 @@ export function buildBufferGeometry(
     if (face.length < 3) continue;
     const fn = computeFaceNormal(mesh, face);
 
-    // Fan triangulation for convex/general polygons
-    const v0 = mesh.vertices[face[0]];
+    // Triplanar-style UV projection based on dominant face normal axis
+    const ax = Math.abs(fn[0]), ay = Math.abs(fn[1]), az = Math.abs(fn[2]);
+    const projUV = (v: Vec3): [number, number] => {
+      if (ay >= ax && ay >= az) return [v[0] * 0.5 + 0.5, v[2] * 0.5 + 0.5];
+      if (ax >= ay && ax >= az) return [v[2] * 0.5 + 0.5, v[1] * 0.5 + 0.5];
+      return [v[0] * 0.5 + 0.5, v[1] * 0.5 + 0.5];
+    };
+
+    const i0 = face[0];
+    const v0 = mesh.vertices[i0];
     if (!v0) continue;
 
     for (let i = 1; i < face.length - 1; i++) {
@@ -136,7 +152,7 @@ export function buildBufferGeometry(
           fn[0], fn[1], fn[2]
         );
       } else {
-        const n0 = vertNormals[face[0]] ?? fn;
+        const n0 = vertNormals[i0] ?? fn;
         const n1 = vertNormals[i1] ?? fn;
         const n2 = vertNormals[i2] ?? fn;
         normals.push(
@@ -146,8 +162,22 @@ export function buildBufferGeometry(
         );
       }
 
-      // Simple box-projected UVs
-      uvs.push(v0[0] + v0[2], v0[1], v1[0] + v1[2], v1[1], v2[0] + v2[2], v2[1]);
+      const [u0, w0] = projUV(v0);
+      const [u1, w1] = projUV(v1);
+      const [u2, w2] = projUV(v2);
+      uvs.push(u0, w0, u1, w1, u2, w2);
+
+      if (hasVColors && mesh.vertexColors) {
+        const c0 = mesh.vertexColors[i0] ?? [1, 1, 1];
+        const c1 = mesh.vertexColors[i1] ?? [1, 1, 1];
+        const c2 = mesh.vertexColors[i2] ?? [1, 1, 1];
+        colors.push(
+          c0[0], c0[1], c0[2],
+          c1[0], c1[1], c1[2],
+          c2[0], c2[1], c2[2]
+        );
+      }
+
       triToFace.push(fi);
     }
   }
@@ -156,6 +186,9 @@ export function buildBufferGeometry(
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  if (hasVColors) {
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  }
   geometry.computeBoundingSphere();
   geometry.computeBoundingBox();
 
@@ -163,6 +196,7 @@ export function buildBufferGeometry(
     geometry,
     triToFace,
     triangleCount: triToFace.length,
+    hasVertexColors: hasVColors,
   };
 }
 

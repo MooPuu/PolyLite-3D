@@ -12,6 +12,7 @@ import {
   ShadingMode,
   SubObjectMode,
   SubObjectSelection,
+  TexturePaintSettings,
   ThemeMode,
   TransformSpace,
   TransformTool,
@@ -25,7 +26,8 @@ import {
   getEdges,
 } from '../engine/mesh';
 import { evaluateModifierStack } from '../engine/modifiers';
-import { applySculptDab } from '../engine/operations';
+import { applySculptDab, applyVertexPaintDab } from '../engine/operations';
+import { getMaterialTextures } from '../engine/textures';
 
 interface Viewport3DProps {
   objects: SceneObject[];
@@ -34,6 +36,7 @@ interface Viewport3DProps {
   subObjectMode: SubObjectMode;
   subSelection: SubObjectSelection;
   sculptSettings: SculptSettings;
+  texturePaint: TexturePaintSettings;
   transformTool: TransformTool;
   transformSpace: TransformSpace;
   snapEnabled: boolean;
@@ -114,6 +117,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   subObjectMode,
   subSelection,
   sculptSettings,
+  texturePaint,
   transformTool,
   transformSpace,
   snapEnabled,
@@ -137,6 +141,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     subObjectMode,
     subSelection,
     sculptSettings,
+    texturePaint,
     transformTool,
     transformSpace,
     snapEnabled,
@@ -153,6 +158,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     subObjectMode,
     subSelection,
     sculptSettings,
+    texturePaint,
     transformTool,
     transformSpace,
     snapEnabled,
@@ -548,9 +554,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       };
     };
 
-    const hitSelectedForSculpt = (e: PointerEvent) => {
+    const isBrushMode = (p: typeof propsRef.current) =>
+      p.editorMode === 'sculpt' ||
+      (p.editorMode === 'texture' && p.texturePaint.enabled);
+
+    const hitSelectedForBrush = (e: PointerEvent) => {
       const p = propsRef.current;
-      if (p.editorMode !== 'sculpt' || !p.selectedId) return null;
+      if (!isBrushMode(p) || !p.selectedId) return null;
       const obj = p.objects.find((o) => o.id === p.selectedId);
       const entry = entriesRef.current.get(p.selectedId);
       if (!obj || !entry) return null;
@@ -576,19 +586,27 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       pointerDownPos = { x: e.clientX, y: e.clientY };
 
       const p = propsRef.current;
-      if (p.editorMode === 'sculpt' && p.selectedId) {
-        const res = hitSelectedForSculpt(e);
+      if (isBrushMode(p) && p.selectedId) {
+        const res = hitSelectedForBrush(e);
         if (res) {
           orbit.enabled = false;
           const working = cloneMesh(res.obj.mesh);
-          const didMod = applySculptDab(
-            working,
-            [res.localPt.x, res.localPt.y, res.localPt.z],
-            [res.localNorm.x, res.localNorm.y, res.localNorm.z],
-            [0, 0, 0],
-            p.sculptSettings,
-            e.altKey
-          );
+          const didMod =
+            p.editorMode === 'sculpt'
+              ? applySculptDab(
+                  working,
+                  [res.localPt.x, res.localPt.y, res.localPt.z],
+                  [res.localNorm.x, res.localNorm.y, res.localNorm.z],
+                  [0, 0, 0],
+                  p.sculptSettings,
+                  e.altKey
+                )
+              : applyVertexPaintDab(
+                  working,
+                  [res.localPt.x, res.localPt.y, res.localPt.z],
+                  p.texturePaint,
+                  res.obj.material.color
+                );
           sculptRef.current = {
             active: true,
             objectId: res.obj.id,
@@ -597,10 +615,19 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             modified: didMod,
           };
           if (didMod) {
-            const built = buildBufferGeometry(working, false);
+            const built = buildBufferGeometry(
+              working,
+              p.editorMode === 'sculpt' ? false : res.obj.material.flatShading
+            );
             res.entry.mesh.geometry.dispose();
             res.entry.mesh.geometry = built.geometry;
             res.entry.triToFace = built.triToFace;
+            if (built.hasVertexColors) {
+              const mat = res.entry.mesh.material as THREE.MeshStandardMaterial;
+              mat.vertexColors = true;
+              mat.color.set('#ffffff');
+              mat.needsUpdate = true;
+            }
           }
         }
       }
@@ -609,12 +636,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const onPointerMove = (e: PointerEvent) => {
       const p = propsRef.current;
       const ring = brushRingRef.current;
-      if (p.editorMode !== 'sculpt' || !p.selectedId) {
+      if (!isBrushMode(p) || !p.selectedId) {
         if (ring) ring.visible = false;
         return;
       }
 
-      const res = hitSelectedForSculpt(e);
+      const res = hitSelectedForBrush(e);
       if (ring) {
         if (res) {
           ring.visible = true;
@@ -630,10 +657,18 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               Math.abs(res.obj.scale[1]) +
               Math.abs(res.obj.scale[2])) /
             3;
-          const s = p.sculptSettings.radius * avgScale;
+          const activeRadius =
+            p.editorMode === 'sculpt'
+              ? p.sculptSettings.radius
+              : p.texturePaint.radius;
+          const s = activeRadius * avgScale;
           ring.scale.set(s, s, s);
           (ring.material as THREE.MeshBasicMaterial).color.set(
-            p.sculptSettings.invert !== e.altKey ? 0xff3b30 : 0x0a84ff
+            p.editorMode === 'texture'
+              ? p.texturePaint.color
+              : p.sculptSettings.invert !== e.altKey
+              ? 0xff3b30
+              : 0x0a84ff
           );
         } else {
           ring.visible = false;
@@ -646,20 +681,37 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           : new THREE.Vector3();
         sculptRef.current.lastLocalHit = res.localPt.clone();
 
-        const didMod = applySculptDab(
-          sculptRef.current.workingMesh,
-          [res.localPt.x, res.localPt.y, res.localPt.z],
-          [res.localNorm.x, res.localNorm.y, res.localNorm.z],
-          [delta.x, delta.y, delta.z],
-          p.sculptSettings,
-          e.altKey
-        );
+        const didMod =
+          p.editorMode === 'sculpt'
+            ? applySculptDab(
+                sculptRef.current.workingMesh,
+                [res.localPt.x, res.localPt.y, res.localPt.z],
+                [res.localNorm.x, res.localNorm.y, res.localNorm.z],
+                [delta.x, delta.y, delta.z],
+                p.sculptSettings,
+                e.altKey
+              )
+            : applyVertexPaintDab(
+                sculptRef.current.workingMesh,
+                [res.localPt.x, res.localPt.y, res.localPt.z],
+                p.texturePaint,
+                res.obj.material.color
+              );
         if (didMod) {
           sculptRef.current.modified = true;
-          const built = buildBufferGeometry(sculptRef.current.workingMesh, false);
+          const built = buildBufferGeometry(
+            sculptRef.current.workingMesh,
+            p.editorMode === 'sculpt' ? false : res.obj.material.flatShading
+          );
           res.entry.mesh.geometry.dispose();
           res.entry.mesh.geometry = built.geometry;
           res.entry.triToFace = built.triToFace;
+          if (built.hasVertexColors) {
+            const mat = res.entry.mesh.material as THREE.MeshStandardMaterial;
+            mat.vertexColors = true;
+            mat.color.set('#ffffff');
+            mat.needsUpdate = true;
+          }
         }
       }
     };
@@ -680,7 +732,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         return;
       }
 
-      if (propsRef.current.editorMode === 'sculpt') return;
+      if (isBrushMode(propsRef.current)) return;
       if (transform.dragging) return;
       const dist = Math.hypot(
         e.clientX - pointerDownPos.x,
@@ -832,6 +884,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       transform.dispose();
       orbit.dispose();
       renderer.dispose();
+      entriesRef.current.clear();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
@@ -930,7 +983,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     // Add or update objects
     for (const obj of objects) {
       const isEditingThis =
-        (editorMode === 'edit' || editorMode === 'sculpt') && obj.id === selectedId;
+        (editorMode === 'edit' || editorMode === 'sculpt' || editorMode === 'texture') &&
+        obj.id === selectedId;
       // In Edit/Sculpt Mode, work on base mesh; in Object Mode, evaluate modifier stack
       const displayMesh = isEditingThis
         ? obj.mesh
@@ -981,9 +1035,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
       const mat = entry.mesh.material as THREE.MeshStandardMaterial;
       const isSelected = obj.id === selectedId;
+      const texSet = getMaterialTextures(obj.material);
 
       if (shadingMode === 'clay') {
         mat.color.set('#c4a992');
+        mat.map = null;
+        mat.bumpMap = null;
+        mat.bumpScale = 0;
+        mat.vertexColors = false;
         mat.metalness = 0.05;
         mat.roughness = 0.72;
         mat.opacity = 1;
@@ -993,6 +1052,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         mat.emissiveIntensity = 0;
       } else if (shadingMode === 'xray') {
         mat.color.set(obj.material.color);
+        mat.map = null;
+        mat.bumpMap = null;
+        mat.bumpScale = 0;
+        mat.vertexColors = false;
         mat.metalness = 0.1;
         mat.roughness = 0.5;
         mat.opacity = 0.35;
@@ -1001,7 +1064,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         mat.emissive.set(obj.material.emissive);
         mat.emissiveIntensity = obj.material.emissiveIntensity;
       } else {
-        mat.color.set(obj.material.color);
+        const useTexture = Boolean(texSet.map);
+        mat.map = texSet.map;
+        mat.bumpMap = texSet.bumpMap;
+        mat.bumpScale = useTexture ? (obj.material.bumpScale ?? 0.04) : 0;
+        mat.vertexColors = built.hasVertexColors;
+        mat.color.set(useTexture || built.hasVertexColors ? '#ffffff' : obj.material.color);
         mat.metalness = obj.material.metalness;
         mat.roughness = obj.material.roughness;
         mat.opacity = obj.material.opacity;
@@ -1070,7 +1138,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     if (editorMode === 'object') {
       transform.attach(entry.group);
-    } else if (editorMode === 'sculpt' || editorMode === 'character') {
+    } else if (
+      editorMode === 'sculpt' ||
+      editorMode === 'character' ||
+      editorMode === 'texture'
+    ) {
       transform.detach();
     } else {
       const affected = getSelectedVertexIndices(
@@ -1170,6 +1242,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             ? 'OBJECT MODE'
             : editorMode === 'sculpt'
             ? `SCULPT · ${sculptSettings.brush.toUpperCase()}`
+            : editorMode === 'texture'
+            ? texturePaint.enabled
+              ? 'TEXTURE · 3D PAINT'
+              : 'TEXTURE MODE'
             : editorMode === 'character'
             ? 'CHARACTER GENERATOR'
             : `EDIT MODE · ${subObjectMode.toUpperCase()}`}

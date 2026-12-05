@@ -3,6 +3,7 @@ export type Vec3 = [number, number, number];
 export interface EditableMesh {
   vertices: Vec3[];
   faces: number[][]; // polygons: triangles, quads, or n-gons
+  vertexColors?: Vec3[]; // optional RGB (0..1) per vertex for 3D Texture Paint
 }
 
 export type PrimitiveType =
@@ -19,13 +20,49 @@ export type PrimitiveType =
   | 'tube'
   | 'gear';
 
-export type EditorMode = 'object' | 'edit' | 'sculpt' | 'character';
-export type SculptBrush = 'draw' | 'inflate' | 'smooth' | 'grab' | 'pinch' | 'flatten';
+export type EditorMode = 'object' | 'edit' | 'sculpt' | 'texture' | 'character';
+export type SculptBrush =
+  | 'draw'
+  | 'clay'
+  | 'inflate'
+  | 'blob'
+  | 'crease'
+  | 'smooth'
+  | 'grab'
+  | 'pinch'
+  | 'flatten'
+  | 'twist';
+export type BrushFalloff = 'smooth' | 'sharp' | 'constant';
+
 export interface SculptSettings {
   brush: SculptBrush;
   radius: number;
   strength: number;
   invert: boolean;
+  symmetryX: boolean;
+  symmetryY: boolean;
+  symmetryZ: boolean;
+  radialSymmetry: number; // 1, 4, 6, 8
+  falloff: BrushFalloff;
+}
+
+export type ProceduralTextureType =
+  | 'none'
+  | 'checker'
+  | 'brick'
+  | 'wood'
+  | 'marble'
+  | 'metal'
+  | 'carbon'
+  | 'hex'
+  | 'noise'
+  | 'fabric';
+
+export interface TexturePaintSettings {
+  enabled: boolean;
+  color: string;
+  radius: number;
+  strength: number;
   symmetryX: boolean;
 }
 export type SubObjectMode = 'vertex' | 'edge' | 'face';
@@ -54,6 +91,12 @@ export interface MaterialSettings {
   emissive: string;
   emissiveIntensity: number;
   flatShading: boolean;
+  textureType?: ProceduralTextureType;
+  textureSecondaryColor?: string;
+  textureRepeat?: number;
+  textureRotation?: number; // degrees
+  bumpScale?: number;
+  customTextureUrl?: string;
 }
 
 export interface SubdivModifier {

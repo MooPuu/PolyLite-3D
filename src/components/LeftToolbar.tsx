@@ -47,15 +47,22 @@ import {
   CheckerIcon as Grid2x2,
   BoundaryIcon as Scan,
   HumanModeIcon as User,
+  MaterialIcon,
+  ResetIcon,
+  SnapIcon,
+  DiceIcon,
 } from './Icons';
 import {
   Axis,
+  BrushFalloff,
   EditorMode,
+  MaterialSettings,
   SceneObject,
   SculptBrush,
   SculptSettings,
   SubObjectMode,
   SubObjectSelection,
+  TexturePaintSettings,
 } from '../types';
 import { BooleanOp, QuickCutterShape } from '../engine/boolean';
 import {
@@ -63,6 +70,7 @@ import {
   CharacterPartOption,
 } from '../engine/characterGenerator';
 import { CharacterStudioPanel } from './CharacterStudioPanel';
+import { TextureStudioPanel } from './TextureStudioPanel';
 
 interface LeftToolbarProps {
   collapsed: boolean;
@@ -76,6 +84,13 @@ interface LeftToolbarProps {
   subSelection: SubObjectSelection;
   sculptSettings: SculptSettings;
   onUpdateSculptSettings: (patch: Partial<SculptSettings>) => void;
+  selectedMaterial: MaterialSettings | null;
+  hasVertexColors: boolean;
+  texturePaint: TexturePaintSettings;
+  onUpdateSelectedMaterial: (patch: Partial<MaterialSettings>) => void;
+  onUpdateTexturePaint: (patch: Partial<TexturePaintSettings>) => void;
+  onFillVertexPaint: (color: string) => void;
+  onClearVertexPaint: () => void;
   charParams: CharacterMorphParams;
   charLoading: boolean;
   onUpdateCharParams: (patch: Partial<CharacterMorphParams>) => void;
@@ -101,6 +116,11 @@ interface LeftToolbarProps {
   onHideSelected: () => void;
   onUnhideAll: () => void;
   onConvertApplyModifiers: () => void;
+  onSnapToGrid: () => void;
+  onResetObjectTransform: () => void;
+  onSeparateLooseParts: () => void;
+  onRadialArray: (count: number, radius: number) => void;
+  onScatterClones: (count: number) => void;
 
   // Edit Mode Selection
   onSelectAllSub: () => void;
@@ -111,7 +131,10 @@ interface LeftToolbarProps {
   onSelectLinked: () => void;
   onCheckerDeselect: () => void;
   onSelectBoundary: () => void;
+  onSelectRandomSub: () => void;
   onToSphere: () => void;
+  onPushPull: (amount: number) => void;
+  onShearAxis: (axis: Axis, amount: number) => void;
 
   // Edit Mode Operations
   onExtrude: (distance: number) => void;
@@ -160,6 +183,13 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
   subSelection,
   sculptSettings,
   onUpdateSculptSettings,
+  selectedMaterial,
+  hasVertexColors,
+  texturePaint,
+  onUpdateSelectedMaterial,
+  onUpdateTexturePaint,
+  onFillVertexPaint,
+  onClearVertexPaint,
   charParams,
   charLoading,
   onUpdateCharParams,
@@ -183,6 +213,11 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
   onHideSelected,
   onUnhideAll,
   onConvertApplyModifiers,
+  onSnapToGrid,
+  onResetObjectTransform,
+  onSeparateLooseParts,
+  onRadialArray,
+  onScatterClones,
   onSelectAllSub,
   onClearSubSelection,
   onInvertSubSelection,
@@ -191,7 +226,10 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
   onSelectLinked,
   onCheckerDeselect,
   onSelectBoundary,
+  onSelectRandomSub,
   onToSphere,
+  onPushPull,
+  onShearAxis,
   onExtrude,
   onIntrude,
   onExtrudeIndividual,
@@ -243,6 +281,10 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
   const [randStrength, setRandStrength] = useState(0.15);
   const [mergeDist, setMergeDist] = useState(0.05);
   const [faceScaleAmt, setFaceScaleAmt] = useState(0.8);
+  const [radialCount, setRadialCount] = useState(6);
+  const [radialRadius, setRadialRadius] = useState(2.8);
+  const [pushPullAmt, setPushPullAmt] = useState(0.2);
+  const [shearAmt, setShearAmt] = useState(0.35);
 
   const selectedCount =
     subObjectMode === 'vertex'
@@ -278,7 +320,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
             <PanelLeftClose size={14} />
           </button>
         </div>
-        <div className="segmented-control four">
+        <div className="segmented-control five">
           <button
             className={editorMode === 'object' ? 'active' : ''}
             onClick={() => onSetEditorMode('object')}
@@ -303,6 +345,14 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
             <Paintbrush size={11} /> Sclpt
           </button>
           <button
+            className={editorMode === 'texture' ? 'active' : ''}
+            disabled={!hasSelection}
+            onClick={() => onSetEditorMode('texture')}
+            title="Texture & 3D Paint Mode"
+          >
+            <MaterialIcon size={11} /> Tex
+          </button>
+          <button
             className={editorMode === 'character' ? 'active' : ''}
             onClick={() => onSetEditorMode('character')}
             title="Character Generator Mode"
@@ -312,7 +362,18 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
         </div>
       </div>
 
-      {editorMode === 'character' ? (
+      {editorMode === 'texture' ? (
+        <TextureStudioPanel
+          material={selectedMaterial}
+          hasVertexColors={hasVertexColors}
+          texturePaint={texturePaint}
+          onUpdateMaterial={onUpdateSelectedMaterial}
+          onUpdateTexturePaint={onUpdateTexturePaint}
+          onFillVertexPaint={onFillVertexPaint}
+          onClearVertexPaint={onClearVertexPaint}
+          onSubdivideForPaint={onSubdivide}
+        />
+      ) : editorMode === 'character' ? (
         <CharacterStudioPanel
           charParams={charParams}
           charLoading={charLoading}
@@ -326,22 +387,26 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
         />
       ) : editorMode === 'sculpt' ? (
         <div className="panel-section scrollable-tools">
-          <div className="section-label">Sculpt Brushes</div>
+          <div className="section-label">Sculpt Brushes (10)</div>
           <div className="pill-grid-2">
             {(
               [
-                ['draw', 'Draw / Clay'],
+                ['draw', 'Draw'],
+                ['clay', 'Clay Strips'],
                 ['inflate', 'Inflate'],
+                ['blob', 'Blob Dome'],
+                ['crease', 'Crease'],
                 ['smooth', 'Smooth'],
                 ['grab', 'Grab'],
                 ['pinch', 'Pinch'],
                 ['flatten', 'Flatten'],
+                ['twist', 'Twist Swirl'],
               ] as [SculptBrush, string][]
             ).map(([b, label]) => (
               <button
                 key={b}
                 className={`tool-btn ${sculptSettings.brush === b ? 'primary' : ''}`}
-                style={{ justifyContent: 'center', padding: '0 8px' }}
+                style={{ justifyContent: 'center', padding: '0 6px', height: 27, fontSize: 10.5 }}
                 onClick={() => onUpdateSculptSettings({ brush: b })}
               >
                 {label}
@@ -349,10 +414,10 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
             ))}
           </div>
 
-          <div className="section-label" style={{ marginTop: 10 }}>
-            Brush Settings
+          <div className="section-label" style={{ marginTop: 8 }}>
+            Brush &amp; Falloff
           </div>
-          <div className="tool-card" style={{ padding: '10px 11px', gap: 10 }}>
+          <div className="tool-card" style={{ padding: '10px 11px', gap: 9 }}>
             <label className="slider-row">
               <span>Radius ({sculptSettings.radius.toFixed(2)})</span>
               <input
@@ -380,6 +445,22 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
               />
             </label>
 
+            <div className="axis-row">
+              <span>Falloff</span>
+              <div className="axis-pills">
+                {(['smooth', 'sharp', 'constant'] as BrushFalloff[]).map((f) => (
+                  <button
+                    key={f}
+                    style={{ width: 'auto', padding: '0 7px', fontSize: 10 }}
+                    className={sculptSettings.falloff === f ? 'active' : ''}
+                    onClick={() => onUpdateSculptSettings({ falloff: f })}
+                  >
+                    {f[0].toUpperCase() + f.slice(1, 3)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="toggle-row" style={{ padding: '2px 0' }}>
               <span>Invert / Carve (Alt)</span>
               <button
@@ -394,40 +475,70 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                 <span className="lg-switch-knob" />
               </button>
             </div>
+          </div>
 
-            <div className="toggle-row" style={{ padding: '2px 0' }}>
-              <span>X-Axis Symmetry</span>
+          <div className="section-label" style={{ marginTop: 6 }}>
+            Mirror &amp; Radial Symmetry
+          </div>
+          <div className="tool-card" style={{ padding: '8px 10px', gap: 7 }}>
+            <div className="pill-grid-3">
               <button
-                type="button"
-                role="switch"
-                aria-checked={sculptSettings.symmetryX}
-                className={`lg-switch ${sculptSettings.symmetryX ? 'on' : ''}`}
+                className={`mini-btn ${sculptSettings.symmetryX ? 'active-pill' : ''}`}
                 onClick={() =>
                   onUpdateSculptSettings({ symmetryX: !sculptSettings.symmetryX })
                 }
               >
-                <span className="lg-switch-knob" />
+                Sym X
               </button>
+              <button
+                className={`mini-btn ${sculptSettings.symmetryY ? 'active-pill' : ''}`}
+                onClick={() =>
+                  onUpdateSculptSettings({ symmetryY: !sculptSettings.symmetryY })
+                }
+              >
+                Sym Y
+              </button>
+              <button
+                className={`mini-btn ${sculptSettings.symmetryZ ? 'active-pill' : ''}`}
+                onClick={() =>
+                  onUpdateSculptSettings({ symmetryZ: !sculptSettings.symmetryZ })
+                }
+              >
+                Sym Z
+              </button>
+            </div>
+            <div className="axis-row">
+              <span>Radial Y</span>
+              <div className="axis-pills">
+                {[1, 4, 6, 8].map((n) => (
+                  <button
+                    key={n}
+                    className={sculptSettings.radialSymmetry === n ? 'active' : ''}
+                    onClick={() => onUpdateSculptSettings({ radialSymmetry: n })}
+                  >
+                    {n}×
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          <div className="section-label" style={{ marginTop: 8 }}>
-            Mesh Resolution
+          <div className="section-label" style={{ marginTop: 6 }}>
+            Mesh Resolution &amp; Polish
           </div>
           <div className="tool-list">
             <button className="tool-btn" onClick={onSubdivide}>
-              <Grid size={13} /> Subdivide Mesh (+Res)
+              <Grid size={13} /> Simple Subdivide (+Res)
+            </button>
+            <button className="tool-btn primary" onClick={() => onSmoothSubdivide(1)}>
+              <SmoothSubdivIcon size={13} /> Smooth Subdiv (CC)
             </button>
             <button className="tool-btn" onClick={onSmooth}>
               <Sparkles size={13} /> Smooth Entire Mesh
             </button>
-          </div>
-
-          <div className="tip-box">
-            <strong>Sculpt Tip:</strong> Click &amp; drag directly on the mesh to
-            sculpt. Hold <kbd>Alt</kbd> to carve inward. Click{' '}
-            <strong>Subdivide Mesh</strong> 1–2 times on a Cube or Sphere for
-            silky-smooth clay resolution!
+            <button className="tool-btn" onClick={() => onShrinkFatten(0.08)}>
+              <Maximize size={13} /> Inflate Entire Mesh
+            </button>
           </div>
         </div>
       ) : editorMode === 'object' ? (
@@ -540,6 +651,67 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
             >
               <ArrowDownToLine size={13} /> Drop to Floor (Y=0)
             </button>
+            <button
+              className="tool-btn"
+              disabled={!hasSelection}
+              onClick={onSnapToGrid}
+            >
+              <SnapIcon size={13} /> Snap to Grid (0.5)
+            </button>
+            <button
+              className="tool-btn"
+              disabled={!hasSelection}
+              onClick={onResetObjectTransform}
+            >
+              <ResetIcon size={13} /> Reset Transform
+            </button>
+            <button
+              className="tool-btn"
+              disabled={!hasSelection}
+              onClick={onSeparateLooseParts}
+              title="Split Disconnected Mesh Islands into Separate Objects"
+            >
+              <Split size={13} /> Separate Loose Parts
+            </button>
+          </div>
+
+          {/* Radial Array & Scatter */}
+          <div className="section-label" style={{ marginTop: 8 }}>
+            Instancing &amp; Arrays
+          </div>
+          <div className="tool-card">
+            <button
+              className="tool-btn"
+              disabled={!hasSelection}
+              onClick={() => onRadialArray(radialCount, radialRadius)}
+            >
+              <Circle size={13} /> Radial Ring Clone
+            </button>
+            <div className="param-row">
+              <span>Cnt</span>
+              <input
+                type="number"
+                min={3}
+                max={24}
+                value={radialCount}
+                onChange={(e) => setRadialCount(parseInt(e.target.value, 10) || 6)}
+              />
+              <span>Rad</span>
+              <input
+                type="number"
+                step={0.2}
+                min={0.5}
+                value={radialRadius}
+                onChange={(e) => setRadialRadius(parseFloat(e.target.value) || 2.5)}
+              />
+            </div>
+            <button
+              className="tool-btn"
+              disabled={!hasSelection}
+              onClick={() => onScatterClones(5)}
+            >
+              <DiceIcon size={13} /> Scatter 5 Clones
+            </button>
           </div>
 
           {/* Mirror Object */}
@@ -645,12 +817,15 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                 <Link2 size={11} /> Link
               </button>
             </div>
-            <div className="pill-grid-2" style={{ marginTop: 5 }}>
+            <div className="pill-grid-3" style={{ marginTop: 5 }}>
               <button className="mini-btn" disabled={selectedCount < 2} onClick={onCheckerDeselect} title="Checker Deselect (Every 2nd)">
-                <Grid2x2 size={11} /> Checker
+                <Grid2x2 size={11} /> Chk
               </button>
               <button className="mini-btn" onClick={onSelectBoundary} title="Select Open Boundary Loop">
-                <Scan size={11} /> Boundary
+                <Scan size={11} /> Bnd
+              </button>
+              <button className="mini-btn" onClick={onSelectRandomSub} title="Select Random 50%">
+                <DiceIcon size={11} /> Rnd
               </button>
             </div>
           </div>
@@ -1160,6 +1335,36 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
               <button className="tool-btn" onClick={onToSphere}>
                 <Circle size={13} /> To Sphere
               </button>
+            </div>
+
+            {/* Push / Pull & Shear */}
+            <div className="tool-card">
+              <button
+                className="tool-btn"
+                onClick={() => onPushPull(pushPullAmt)}
+              >
+                <Maximize size={13} /> Push / Pull Radial
+              </button>
+              <div className="param-row">
+                <span>Amt</span>
+                <input
+                  type="number"
+                  step={0.05}
+                  value={pushPullAmt}
+                  onChange={(e) => setPushPullAmt(parseFloat(e.target.value) || 0)}
+                />
+              </div>
+              <div className="pill-grid-3">
+                {(['x', 'y', 'z'] as Axis[]).map((ax) => (
+                  <button
+                    key={ax}
+                    className="mini-btn"
+                    onClick={() => onShearAxis(ax, shearAmt)}
+                  >
+                    Shear {ax.toUpperCase()}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="section-label" style={{ marginTop: 4 }}>

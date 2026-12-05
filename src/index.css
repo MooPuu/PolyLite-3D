@@ -391,7 +391,7 @@ select option {
   top: 78px;
   left: 16px;
   bottom: 62px;
-  width: 232px;
+  width: 248px;
   border-radius: 26px;
   background: var(--lg-panel-bg);
   backdrop-filter: blur(20px) saturate(185%);
@@ -458,7 +458,8 @@ select option {
 .segmented-control.five button {
   height: 26px;
   padding: 0 2px;
-  font-size: 10px;
+  font-size: 9.5px;
+  gap: 2px;
 }
 
 .lg-select-pill {
@@ -687,7 +688,7 @@ select option {
 .viewport-hud-left {
   position: fixed;
   top: 78px;
-  left: 262px;
+  left: 278px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -721,6 +722,12 @@ select option {
 
 .mode-badge.sculpt {
   background: rgba(124, 77, 255, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  color: #ffffff;
+}
+
+.mode-badge.texture {
+  background: rgba(236, 72, 153, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.65);
   color: #ffffff;
 }
@@ -783,7 +790,7 @@ select option {
 .viewport-hud-bottom {
   position: fixed;
   bottom: 62px;
-  left: 262px;
+  left: 278px;
   display: flex;
   gap: 12px;
   padding: 6px 14px;

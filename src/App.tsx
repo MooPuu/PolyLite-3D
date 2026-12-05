@@ -15,6 +15,7 @@ import {
   ShadingMode,
   SubObjectMode,
   SubObjectSelection,
+  TexturePaintSettings,
   ThemeMode,
   TransformSpace,
   TransformTool,
@@ -27,12 +28,14 @@ import {
   bisectMesh,
   bridgeTwoFaces,
   checkerDeselect,
+  clearVertexColors,
   deleteSubObjectSelection,
   dropObjectToFloor,
   duplicateFaces,
   extrudeFaces,
   extrudeIndividualFaces,
   fillFaceFromSelection,
+  fillVertexColors,
   flattenVertices,
   flipNormals,
   growSubSelection,
@@ -45,14 +48,18 @@ import {
   mergeVertices,
   mirrorObjectAxis,
   pokeFaces,
+  pushPullVertices,
   randomizeVertices,
   recalculateNormalsOutside,
   ripFaces,
   scaleIndividualFaces,
   selectBoundary,
   selectLinked,
+  selectRandomSub,
   separateFaces,
+  separateLooseParts,
   setOriginToGeometry,
+  shearVertices,
   shrinkFattenVertices,
   shrinkSubSelection,
   smoothVertices,
@@ -192,6 +199,18 @@ export default function App() {
     strength: 0.45,
     invert: false,
     symmetryX: true,
+    symmetryY: false,
+    symmetryZ: false,
+    radialSymmetry: 1,
+    falloff: 'smooth',
+  });
+
+  const [texturePaint, setTexturePaint] = useState<TexturePaintSettings>({
+    enabled: false,
+    color: '#0a84ff',
+    radius: 0.45,
+    strength: 0.75,
+    symmetryX: false,
   });
 
   // Character Generator state
@@ -453,6 +472,112 @@ export default function App() {
     setObjects((prev) => prev.map((o) => ({ ...o, visible: true })));
     showToast('Unhid all objects');
   }, [showToast]);
+
+  const handleSnapToGrid = useCallback(() => {
+    if (!selectedId) return;
+    const snap = (v: number) => Math.round(v * 2) / 2;
+    commitObjects((prev) =>
+      prev.map((o) =>
+        o.id === selectedId
+          ? {
+              ...o,
+              position: [snap(o.position[0]), snap(o.position[1]), snap(o.position[2])],
+            }
+          : o
+      )
+    );
+    showToast('Snapped object to 0.5 grid');
+  }, [selectedId, commitObjects, showToast]);
+
+  const handleResetObjectTransform = useCallback(() => {
+    if (!selectedId) return;
+    commitObjects((prev) =>
+      prev.map((o) =>
+        o.id === selectedId
+          ? { ...o, position: [0, 0.8, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }
+          : o
+      )
+    );
+    showToast('Reset object transform');
+  }, [selectedId, commitObjects, showToast]);
+
+  const handleSeparateLooseParts = useCallback(() => {
+    if (!selectedObj) return;
+    const islands = separateLooseParts(selectedObj.mesh);
+    if (islands.length <= 1) {
+      showToast('Mesh is a single connected part');
+      return;
+    }
+    commitObjects((prev) => {
+      const rest = prev.filter((o) => o.id !== selectedObj.id);
+      const splitObjs: SceneObject[] = islands.map((island, idx) => ({
+        ...cloneObjects([selectedObj])[0],
+        id: idx === 0 ? selectedObj.id : makeId(),
+        name: `${selectedObj.name}.${idx + 1}`,
+        mesh: island,
+      }));
+      return [...rest, ...splitObjs];
+    });
+    showToast(`Separated into ${islands.length} loose objects`);
+  }, [selectedObj, commitObjects, showToast]);
+
+  const handleRadialArray = useCallback(
+    (count: number, radius: number) => {
+      if (!selectedObj) return;
+      const n = Math.max(3, Math.min(24, Math.round(count)));
+      commitObjects((prev) => {
+        const added: SceneObject[] = [];
+        for (let i = 0; i < n; i++) {
+          const ang = (i / n) * Math.PI * 2;
+          added.push({
+            ...cloneObjects([selectedObj])[0],
+            id: makeId(),
+            name: `${selectedObj.name}_Ring${i + 1}`,
+            position: [
+              selectedObj.position[0] + Math.cos(ang) * radius,
+              selectedObj.position[1],
+              selectedObj.position[2] + Math.sin(ang) * radius,
+            ],
+            rotation: [selectedObj.rotation[0], -ang, selectedObj.rotation[2]],
+          });
+        }
+        return [...prev, ...added];
+      });
+      showToast(`Created radial ring of ${n} clones`);
+    },
+    [selectedObj, commitObjects, showToast]
+  );
+
+  const handleScatterClones = useCallback(
+    (count: number) => {
+      if (!selectedObj) return;
+      commitObjects((prev) => {
+        const added: SceneObject[] = [];
+        for (let i = 0; i < count; i++) {
+          const s = 0.65 + Math.random() * 0.7;
+          added.push({
+            ...cloneObjects([selectedObj])[0],
+            id: makeId(),
+            name: `${selectedObj.name}_Scat${i + 1}`,
+            position: [
+              selectedObj.position[0] + (Math.random() - 0.5) * 7,
+              selectedObj.position[1],
+              selectedObj.position[2] + (Math.random() - 0.5) * 7,
+            ],
+            rotation: [0, Math.random() * Math.PI * 2, 0],
+            scale: [
+              selectedObj.scale[0] * s,
+              selectedObj.scale[1] * s,
+              selectedObj.scale[2] * s,
+            ],
+          });
+        }
+        return [...prev, ...added];
+      });
+      showToast(`Scattered ${count} randomized clones`);
+    },
+    [selectedObj, commitObjects, showToast]
+  );
 
   /* ==================== CHARACTER GENERATOR ACTIONS ==================== */
 
@@ -824,6 +949,43 @@ export default function App() {
     handleCommitEditMesh(selectedObj.id, next);
     showToast('Morphed selection To Sphere');
   }, [selectedObj, subObjectMode, subSelection, handleCommitEditMesh, showToast]);
+
+  const handleSelectRandomSub = useCallback(() => {
+    if (!selectedObj) return;
+    const indices = selectRandomSub(selectedObj.mesh, subObjectMode, 0.5);
+    setCurrentSubIndices(indices);
+    showToast(`Selected ${indices.length} random ${subObjectMode}(s)`);
+  }, [selectedObj, subObjectMode, setCurrentSubIndices, showToast]);
+
+  const handlePushPull = useCallback(
+    (amount: number) => {
+      if (!selectedObj) return;
+      const verts = getSelectedVertsForEdit(
+        selectedObj.mesh,
+        subObjectMode,
+        subSelection
+      );
+      const next = pushPullVertices(selectedObj.mesh, verts, amount);
+      handleCommitEditMesh(selectedObj.id, next);
+      showToast(`Push/Pull (${amount})`);
+    },
+    [selectedObj, subObjectMode, subSelection, handleCommitEditMesh, showToast]
+  );
+
+  const handleShearAxis = useCallback(
+    (axis: Axis, amount: number) => {
+      if (!selectedObj) return;
+      const verts = getSelectedVertsForEdit(
+        selectedObj.mesh,
+        subObjectMode,
+        subSelection
+      );
+      const next = shearVertices(selectedObj.mesh, verts, axis, amount);
+      handleCommitEditMesh(selectedObj.id, next);
+      showToast(`Sheared along ${axis.toUpperCase()}`);
+    },
+    [selectedObj, subObjectMode, subSelection, handleCommitEditMesh, showToast]
+  );
 
   const handleExtrude = useCallback(
     (distance: number) => {
@@ -1571,6 +1733,7 @@ export default function App() {
         subObjectMode={subObjectMode}
         subSelection={subSelection}
         sculptSettings={sculptSettings}
+        texturePaint={texturePaint}
         transformTool={transformTool}
         transformSpace={transformSpace}
         snapEnabled={snapEnabled}
@@ -1657,6 +1820,25 @@ export default function App() {
         onUpdateSculptSettings={(patch) =>
           setSculptSettings((prev) => ({ ...prev, ...patch }))
         }
+        selectedMaterial={selectedObj?.material ?? null}
+        hasVertexColors={Boolean(selectedObj?.mesh.vertexColors?.length)}
+        texturePaint={texturePaint}
+        onUpdateSelectedMaterial={(patch) => {
+          if (selectedObj) handleUpdateMaterial(selectedObj.id, patch);
+        }}
+        onUpdateTexturePaint={(patch) =>
+          setTexturePaint((prev) => ({ ...prev, ...patch }))
+        }
+        onFillVertexPaint={(hex) => {
+          if (!selectedObj) return;
+          handleCommitEditMesh(selectedObj.id, fillVertexColors(selectedObj.mesh, hex));
+          showToast('Filled vertex paint color');
+        }}
+        onClearVertexPaint={() => {
+          if (!selectedObj) return;
+          handleCommitEditMesh(selectedObj.id, clearVertexColors(selectedObj.mesh));
+          showToast('Cleared vertex paint');
+        }}
         charParams={charParams}
         charLoading={charLoading}
         onUpdateCharParams={handleUpdateCharParams}
@@ -1680,7 +1862,7 @@ export default function App() {
           }
         }}
         onSetEditorMode={(m) => {
-          if ((m === 'edit' || m === 'sculpt') && !selectedObj) return;
+          if ((m === 'edit' || m === 'sculpt' || m === 'texture') && !selectedObj) return;
           setEditorMode(m);
           setSubSelection(EMPTY_SUB_SEL);
           if (m === 'character') {
@@ -1716,6 +1898,11 @@ export default function App() {
         onConvertApplyModifiers={() => {
           if (selectedObj) handleApplyModifiers(selectedObj.id);
         }}
+        onSnapToGrid={handleSnapToGrid}
+        onResetObjectTransform={handleResetObjectTransform}
+        onSeparateLooseParts={handleSeparateLooseParts}
+        onRadialArray={handleRadialArray}
+        onScatterClones={handleScatterClones}
         onSelectAllSub={handleSelectAllSub}
         onClearSubSelection={() => setSubSelection(EMPTY_SUB_SEL)}
         onInvertSubSelection={handleInvertSubSelection}
@@ -1724,7 +1911,10 @@ export default function App() {
         onSelectLinked={handleSelectLinked}
         onCheckerDeselect={handleCheckerDeselect}
         onSelectBoundary={handleSelectBoundary}
+        onSelectRandomSub={handleSelectRandomSub}
         onToSphere={handleToSphere}
+        onPushPull={handlePushPull}
+        onShearAxis={handleShearAxis}
         onExtrude={handleExtrude}
         onIntrude={handleIntrude}
         onExtrudeIndividual={handleExtrudeIndividual}
@@ -1799,6 +1989,10 @@ export default function App() {
               ? 'Object Mode'
               : editorMode === 'sculpt'
               ? `Sculpt · ${sculptSettings.brush}`
+              : editorMode === 'texture'
+              ? texturePaint.enabled
+                ? 'Texture · 3D Paint'
+                : 'Texture Mode'
               : editorMode === 'character'
               ? 'Character Generator'
               : `Edit · ${subObjectMode}`}
